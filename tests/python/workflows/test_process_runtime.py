@@ -601,23 +601,30 @@ async def test_a_refused_database_connection_is_retried_not_fatal() -> None:
     """ConnectionRefusedError comes from the driver socket, not SQLAlchemy.
 
     Production logged process.terminated with ConnectionRefusedError because the
-    error bypassed every handler in the loop.
+    error bypassed every handler in the loop. An unreachable database is now waited
+    out for as long as it lasts, however low the failure limit is.
     """
     options = RuntimeOptions(
         minimum_poll_seconds=0.001,
         maximum_poll_seconds=0.001,
+        maximum_reconnect_seconds=0.001,
         heartbeat_seconds=1,
         database_failure_limit=2,
         shutdown_seconds=1,
         cycle_seconds=1,
     )
-    backend = FakeBackend(options, [ConnectionRefusedError("synthetic")])
+    stop = asyncio.Event()
+    backend = FakeBackend(
+        options,
+        [ConnectionRefusedError("synthetic")],
+        lambda index: stop.set() if index == 7 else None,
+    )
 
-    with pytest.raises(ConnectionRefusedError):
-        await run_process(backend, asyncio.Event())
+    # Bounded so a loop that ignores ``stop`` fails the test instead of hanging the suite.
+    async with asyncio.timeout(5):
+        await run_process(backend, stop)
 
-    # Retried up to the limit rather than dying on the first occurrence.
-    assert len(backend.cycle_times) == 2
+    assert len(backend.cycle_times) == 8
     assert backend.closed
 
 

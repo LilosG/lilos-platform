@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from contextlib import suppress
 from time import monotonic
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,7 +17,12 @@ from apps.api.app.execution.models import (
     WorkflowRun,
     WorkflowVersion,
 )
-from apps.api.app.execution.runtime import RuntimeOptions, WorkerBackend, run_process
+from apps.api.app.execution.runtime import (
+    RuntimeOptions,
+    WorkerBackend,
+    run_process,
+    stop_task,
+)
 from apps.api.app.execution.service import ExecutionService
 from apps.worker.recovery import reconcile_exhausted_workflows, reconcile_worker_state
 
@@ -72,7 +76,9 @@ class OperationalWorkerBackend(WorkerBackend):
     async def sweep(self) -> None:
         await super().sweep()
         try:
-            result = await reconcile_worker_state(self.sessions, self.settings)
+            result = await reconcile_worker_state(
+                self.sessions, self.settings, progress=self.record_progress
+            )
         except Exception:
             # Reconciliation must never take the worker down. The durable queue
             # keeps polling and the next bounded sweep will retry recovery.
@@ -112,13 +118,12 @@ class OperationalWorkerBackend(WorkerBackend):
             self.options.heartbeat_seconds,
             self.options.lease_seconds / 2,
         )
+        lease_valid_until = monotonic() + self.options.lease_seconds
         try:
             while True:
                 remaining = deadline - monotonic()
                 if remaining <= 0:
-                    task.cancel()
-                    with suppress(asyncio.CancelledError):
-                        await task
+                    await stop_task(task)
                     outcome = JobOutcome(
                         result="retryable_failure",
                         safe_error="JOB_TIMEOUT",
@@ -142,29 +147,13 @@ class OperationalWorkerBackend(WorkerBackend):
                 if task.done():
                     return task.result()
 
-                async with self.sessions() as session, session.begin():
-                    renewed = await self.execution.renew_lease(
-                        session,
-                        job.organization_id,
-                        job.id,
-                        self.instance_key,
-                        self.options.lease_seconds,
-                    )
-                if renewed:
-                    continue
+                lease_valid_until = await self._keep_lease(
+                    job, task, lease_valid_until, renewal_interval
+                )
                 if task.done():
                     return task.result()
-
-                task.cancel()
-                with suppress(asyncio.CancelledError):
-                    await task
-                raise RuntimeError("durable job lease was lost")
-        except asyncio.CancelledError:
-            if not task.done():
-                task.cancel()
-                with suppress(asyncio.CancelledError):
-                    await task
-            raise
+        finally:
+            await stop_task(task)
 
 
 async def _run_operational_worker_slot(

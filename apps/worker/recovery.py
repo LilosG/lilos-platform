@@ -9,6 +9,7 @@ without weakening the one-active-Hermes-run safety invariant.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -378,6 +379,7 @@ async def reconcile_ambiguous_gbp_posts(
     settings: Settings,
     *,
     limit: int = 50,
+    progress: Callable[[], None] = lambda: None,
 ) -> int:
     """Re-read Google for posts whose publish result was ambiguous, one transaction each."""
     service = GBPOperationsService()
@@ -385,6 +387,7 @@ async def reconcile_ambiguous_gbp_posts(
         candidates = await service.ambiguous_post_publication_ids(session, limit=limit)
     settled = 0
     for organization_id, publication_id in candidates:
+        progress()
         try:
             async with sessions() as session, session.begin():
                 outcome = await service.auto_reconcile_ambiguous_post(
@@ -401,7 +404,9 @@ async def reconcile_ambiguous_gbp_posts(
             continue
         if outcome in {"published", "not_published"}:
             settled += 1
-    settled += await _reconcile_accepted_gbp_posts(sessions, settings, service, limit=limit)
+    settled += await _reconcile_accepted_gbp_posts(
+        sessions, settings, service, limit=limit, progress=progress
+    )
     return settled
 
 
@@ -411,12 +416,14 @@ async def _reconcile_accepted_gbp_posts(
     service: GBPOperationsService,
     *,
     limit: int,
+    progress: Callable[[], None],
 ) -> int:
     """Re-read posts Google accepted but has not confirmed LIVE, one transaction each."""
     async with sessions() as session:
         candidates = await service.accepted_post_publication_ids(session, limit=limit)
     settled = 0
     for organization_id, publication_id in candidates:
+        progress()
         try:
             async with sessions() as session, session.begin():
                 outcome = await service.auto_reconcile_accepted_post(
@@ -614,6 +621,7 @@ async def reconcile_orphaned_agent_runs(
     settings: Settings,
     *,
     limit: int = 50,
+    progress: Callable[[], None] = lambda: None,
 ) -> int:
     """Recover active AgentRuns whose durable worker job no longer exists.
 
@@ -641,6 +649,7 @@ async def reconcile_orphaned_agent_runs(
 
     changed = 0
     for agent_run_id in candidate_ids:
+        progress()
         snapshot = await _orphan_snapshot(sessions, agent_run_id)
         if snapshot is None:
             continue
@@ -686,6 +695,7 @@ async def reconcile_orphaned_agent_runs(
                 changed += 1
             continue
 
+        progress()
         try:
             await client.stop(hermes_run_id)
         except HermesRuntimeError as exc:
@@ -867,6 +877,8 @@ async def requeue_recoverable_failures(
 async def reconcile_worker_state(
     sessions: async_sessionmaker[AsyncSession],
     settings: Settings,
+    *,
+    progress: Callable[[], None] = lambda: None,
 ) -> dict[str, int]:
     """Run all bounded recovery passes in dependency order."""
     async with sessions() as session, session.begin():
@@ -879,7 +891,9 @@ async def reconcile_worker_state(
             session, correlation_id="worker-recovery"
         )
 
-    agents = await reconcile_orphaned_agent_runs(sessions, settings)
+    progress()
+    agents = await reconcile_orphaned_agent_runs(sessions, settings, progress=progress)
+    progress()
 
     # Agent reconciliation may have released a scoped-session blocker. Normalize
     # workflow state once more, then safely requeue only the whitelisted cases.
@@ -889,7 +903,8 @@ async def reconcile_worker_state(
         requeued = await requeue_recoverable_failures(session)
         requeued += await resume_rate_limited_content_deploys(session)
 
-    gbp_posts = await reconcile_ambiguous_gbp_posts(sessions, settings)
+    progress()
+    gbp_posts = await reconcile_ambiguous_gbp_posts(sessions, settings, progress=progress)
 
     return {
         "workflows": workflows,

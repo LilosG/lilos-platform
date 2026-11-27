@@ -31,6 +31,7 @@ class PlatformSchedulerBackend(SchedulerBackend):
             result = await self.growth_lifecycle.advance_batch(
                 session,
                 limit=self.options.sweep_batch_size,
+                progress=self.record_progress,
             )
         MetricPoint.create(
             "growth.lifecycle.reconciled",
