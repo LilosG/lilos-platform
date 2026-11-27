@@ -648,6 +648,9 @@ async def _poll(backend: DurableProcessBackend, stop: asyncio.Event) -> None:
                     if not unavailable_attempts:
                         unavailable_since = monotonic()
                     unavailable_attempts += 1
+                    # The failed call may have used most of the stall threshold, and
+                    # handling it shows the loop is alive.
+                    backend.record_progress()
                     pause = reconnect_delay(
                         unavailable_attempts,
                         base_seconds=backend.options.minimum_poll_seconds,

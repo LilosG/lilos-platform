@@ -313,6 +313,36 @@ async def test_an_outage_is_waited_out_and_the_loop_resumes_without_a_restart(
 
 
 @pytest.mark.anyio
+async def test_a_slow_failure_followed_by_backoff_does_not_trip_the_watchdog(
+    exits: ExitRecorder, watchdog: Watchdog, clock: FakeClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The failed call and the pause are each within the threshold, but not their sum."""
+    stop = asyncio.Event()
+    calls = {"count": 0}
+    stalled_during_pause: list[bool] = []
+
+    def slow_pause(_attempt: int, **_bounds: float) -> float:
+        clock.advance(30)
+        stalled_during_pause.append(watchdog.check())
+        return 0.001
+
+    monkeypatch.setattr(runtime_module, "reconnect_delay", slow_pause)
+
+    async def cycle() -> bool:
+        calls["count"] += 1
+        if calls["count"] == 1:
+            clock.advance(STALL_SECONDS - 10)
+            raise DatabaseUnreachableError("synthetic outage")
+        stop.set()
+        return False
+
+    await run_process(LoopBackend(cycle), stop)
+
+    assert stalled_during_pause == [False]
+    assert exits.codes == []
+
+
+@pytest.mark.anyio
 async def test_a_database_command_timeout_is_not_counted_as_a_cycle_overrun() -> None:
     """Both are ``TimeoutError``; only an overrun may count toward the failure limit."""
     stop = asyncio.Event()
@@ -371,6 +401,9 @@ def test_default_timeouts_fire_before_the_watchdog() -> None:
     assert settings.scheduler_watchdog_stall_seconds == 180
     with pytest.raises(ValidationError, match="statement timeout < command"):
         Settings(environment=EnvironmentName.TEST, scheduler_watchdog_stall_seconds=100)
+    # A dead pooled connection can cost a command timeout and then a connect timeout.
+    with pytest.raises(ValidationError, match="statement timeout < command"):
+        Settings(environment=EnvironmentName.TEST, scheduler_watchdog_stall_seconds=155)
 
 
 class FakeSession:

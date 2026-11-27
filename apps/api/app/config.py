@@ -218,14 +218,22 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def validate_background_database_timeouts(self) -> "Settings":
         """Each limit must fire before the one that backs it up."""
+        # A dead pooled connection can use up a command timeout on its pre-ping and then
+        # a connect timeout on its replacement before the loop sees an error.
+        longest_database_wait = (
+            self.background_database_command_timeout_seconds
+            + self.background_database_connect_timeout_seconds
+        )
         if not (
             self.background_database_statement_timeout_seconds
             < self.background_database_command_timeout_seconds
+            and longest_database_wait
             < min(self.worker_watchdog_stall_seconds, self.scheduler_watchdog_stall_seconds)
         ):
             raise ValueError(
                 "Background database timeouts must satisfy statement timeout < command "
-                "timeout < worker and scheduler watchdog stall thresholds"
+                "timeout, and command plus connect timeout < worker and scheduler "
+                "watchdog stall thresholds"
             )
         return self
 
