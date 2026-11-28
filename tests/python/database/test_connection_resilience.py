@@ -7,10 +7,11 @@ behaviour ``ResilientConnection`` relies on.
 """
 
 import asyncio
+import faulthandler
 import logging
 import socket
 import struct
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import suppress
 
 import pytest
@@ -50,6 +51,11 @@ _ANSWERS = {
     "show standard_conforming_strings": "on",
     "show transaction isolation level": "read committed",
 }
+# A regression here is an unbounded wait that asyncio timeouts cannot always end. This
+# exits the test run if a test is still waiting. pytest cancels the timer once a test has
+# reported a failure, so it does not cover a teardown that hangs after one.
+HANG_LIMIT_SECONDS = 60.0
+
 # A statement containing this is received and never answered.
 UNANSWERED = "never_answered"
 
@@ -79,6 +85,8 @@ class StandInServer:
         self.blackholed = False
         self.port = 0
         self.statements: list[str] = []
+        # Statements being executed that will never be answered.
+        self.stalled: list[str] = []
         self.cancel_requests: list[tuple[int, int]] = []
         self.backend_keys: list[tuple[int, int]] = []
         self.received = asyncio.Event()
@@ -157,6 +165,7 @@ class StandInServer:
                 self._record(statement)
                 if UNANSWERED in statement:
                     silent = True
+                    self._stall(statement)
                     continue
                 verb = statement.split()[0].rstrip(";").upper()
                 if verb in {"BEGIN", "START"}:
@@ -185,6 +194,7 @@ class StandInServer:
                 statement = portals[body.split(b"\x00")[0]]
                 if UNANSWERED in statement:
                     silent = True
+                    self._stall(statement)
                     continue
                 if statement == ";":
                     reply = _message(b"I")
@@ -200,9 +210,20 @@ class StandInServer:
                 return
             writer.write(reply)
 
+    def _stall(self, statement: str) -> None:
+        self.stalled.append(statement)
+        self.received.set()
+
     def _record(self, statement: str) -> None:
         self.statements.append(statement)
         self.received.set()
+
+
+@pytest.fixture(autouse=True)
+def fail_instead_of_hanging() -> Iterator[None]:
+    faulthandler.dump_traceback_later(HANG_LIMIT_SECONDS, exit=True)
+    yield
+    faulthandler.cancel_dump_traceback_later()
 
 
 @pytest.fixture
@@ -297,7 +318,7 @@ async def test_cancelling_a_statement_on_a_dead_network_returns(
 ) -> None:
     """What happens to a handler stopped by a job timeout or an unrenewable lease."""
     running = asyncio.create_task(_query(database, f"SELECT {UNANSWERED}"))
-    await server.wait_for(lambda: f"SELECT {UNANSWERED}" in server.statements)
+    await server.wait_for(lambda: server.stalled)
     server.blackholed = True
     running.cancel()
 
@@ -314,7 +335,7 @@ async def test_an_abandoned_statement_is_cancelled_on_the_server(
 ) -> None:
     """Otherwise it keeps its locks until the statement timeout."""
     running = asyncio.create_task(_query(database, f"SELECT {UNANSWERED}"))
-    await server.wait_for(lambda: f"SELECT {UNANSWERED}" in server.statements)
+    await server.wait_for(lambda: server.stalled)
     running.cancel()
     with pytest.raises(asyncio.CancelledError):
         await running
