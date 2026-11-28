@@ -61,6 +61,19 @@ class Settings(BaseSettings):
     database_connect_timeout_seconds: Annotated[float, Field(gt=0, le=30)] = 5.0
     database_pool_size: Annotated[int, Field(ge=1, le=10)] = 2
     database_max_overflow: Annotated[int, Field(ge=0, le=10)] = 0
+    # Worker and scheduler connections only. They have no request deadline or health
+    # check, so every database wait is bounded. The statement timeout sits well above
+    # any single query a job runs; it does not limit how long a job or crawl may take.
+    background_database_connect_timeout_seconds: Annotated[float, Field(gt=0, le=60)] = 10.0
+    background_database_statement_timeout_seconds: Annotated[float, Field(ge=1, le=600)] = 120.0
+    background_database_command_timeout_seconds: Annotated[float, Field(ge=2, le=900)] = 150.0
+    background_database_pool_recycle_seconds: Annotated[int, Field(ge=60, le=86_400)] = 900
+    background_database_keepalive_idle_seconds: Annotated[int, Field(ge=5, le=600)] = 30
+    background_database_keepalive_interval_seconds: Annotated[int, Field(ge=1, le=120)] = 10
+    background_database_keepalive_count: Annotated[int, Field(ge=1, le=20)] = 3
+    # A polling loop that records no progress for this long makes the process exit.
+    worker_watchdog_stall_seconds: Annotated[float, Field(ge=60, le=3_600)] = 300.0
+    scheduler_watchdog_stall_seconds: Annotated[float, Field(ge=60, le=3_600)] = 180.0
     internal_admin_routes_enabled: bool = False
     provider_writes_enabled: bool = False
     google_provider_mode: Annotated[str, Field(pattern=r"^(live|fixture)$")] = "live"
@@ -199,6 +212,28 @@ class Settings(BaseSettings):
         }:
             raise ValueError(
                 "Internal administrative routes may be enabled only in local or test environments"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def validate_background_database_timeouts(self) -> "Settings":
+        """Each limit must fire before the one that backs it up."""
+        # A dead pooled connection can use up a command timeout on its pre-ping and then
+        # a connect timeout on its replacement before the loop sees an error.
+        longest_database_wait = (
+            self.background_database_command_timeout_seconds
+            + self.background_database_connect_timeout_seconds
+        )
+        if not (
+            self.background_database_statement_timeout_seconds
+            < self.background_database_command_timeout_seconds
+            and longest_database_wait
+            < min(self.worker_watchdog_stall_seconds, self.scheduler_watchdog_stall_seconds)
+        ):
+            raise ValueError(
+                "Background database timeouts must satisfy statement timeout < command "
+                "timeout, and command plus connect timeout < worker and scheduler "
+                "watchdog stall thresholds"
             )
         return self
 

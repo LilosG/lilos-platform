@@ -24,8 +24,15 @@ from sqlalchemy.exc import (
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.app.config import Settings
+from apps.api.app.database.resilience import (
+    DatabaseResilience,
+    DatabaseUnreachableError,
+    is_connection_error,
+    reconnect_delay,
+)
 from apps.api.app.database.runtime import DatabaseRuntime, create_database_runtime
 from apps.api.app.execution.contracts import JobOutcome
+from apps.api.app.execution.liveness import LoopProgress, Watchdog, liveness
 from apps.api.app.execution.models import Job, WorkflowDefinition, WorkflowRun, WorkflowVersion
 from apps.api.app.execution.service import ExecutionService
 from apps.api.app.observability.models import ServiceHeartbeat
@@ -36,6 +43,8 @@ logger = logging.getLogger("lilos")
 # Database errors that are deterministic: retrying them yields the identical
 # failure, so they must fail the individual job rather than the process loop.
 DETERMINISTIC_DB_ERRORS = (IntegrityError, DataError, ProgrammingError, NoReferencedTableError)
+
+_FINAL_HEARTBEAT_SECONDS = 10.0
 
 WORKER_GOOGLE_WRITE_REQUIREMENTS = (
     ("LILOS_DATABASE_URL", "database_url"),
@@ -108,6 +117,8 @@ class RuntimeOptions:
     sweep_seconds: float = 60.0
     sweep_batch_size: int = 100
     database_failure_limit: int = 3
+    # Longest pause between reconnect attempts while the database is unreachable.
+    maximum_reconnect_seconds: float = 30.0
     shutdown_seconds: float = 270.0
     # Budget for a single poll cycle. This used to read shutdown_seconds, which
     # is the shutdown grace period and a different thing entirely: the scheduler
@@ -127,6 +138,8 @@ class RuntimeOptions:
             raise ValueError("sweep batch size is invalid")
         if self.database_failure_limit < 1:
             raise ValueError("database failure limit is invalid")
+        if self.maximum_reconnect_seconds <= 0:
+            raise ValueError("reconnect bound is invalid")
         if self.cycle_seconds <= 0:
             raise ValueError("cycle budget is invalid")
         if self.shutdown_seconds <= 0:
@@ -141,6 +154,10 @@ def process_instance_key() -> str:
 class DurableProcessBackend:
     """Shared database, heartbeat, and lifecycle behavior for background processes."""
 
+    service_name: str
+    # Set by ``run_process`` for as long as this backend's loop is watched.
+    loop_progress: LoopProgress | None = None
+
     def __init__(
         self,
         settings: Settings,
@@ -152,8 +169,15 @@ class DurableProcessBackend:
         self.service_name = service_name
         self.options = options
         self.instance_key = process_instance_key()
-        self.database = database or create_database_runtime(settings)
+        self.database = database or create_database_runtime(
+            settings, DatabaseResilience.for_background_process(settings)
+        )
         self.sessions = self.database.require_session_factory()
+
+    def record_progress(self) -> None:
+        """Tell the watchdog this backend's loop is still moving."""
+        if self.loop_progress is not None:
+            self.loop_progress.beat()
 
     async def startup(self) -> None:
         async with self.database.require_engine().connect() as connection:
@@ -249,6 +273,7 @@ class WorkerBackend(DurableProcessBackend):
         process_safe_timeout = max(0.1, self.options.shutdown_seconds - 1)
         deadline = monotonic() + min(job.timeout_seconds, process_safe_timeout)
         renewal_interval = min(self.options.heartbeat_seconds, self.options.lease_seconds / 2)
+        lease_valid_until = monotonic() + self.options.lease_seconds
         try:
             while True:
                 remaining = deadline - monotonic()
@@ -274,6 +299,33 @@ class WorkerBackend(DurableProcessBackend):
                 if task.done():
                     return task.result()
 
+                lease_valid_until = await self._keep_lease(
+                    job, task, lease_valid_until, renewal_interval
+                )
+                # The task may have completed and released its lease while the
+                # renewal transaction was executing.
+                if task.done():
+                    return task.result()
+        finally:
+            await stop_task(task)
+
+    async def _keep_lease(
+        self,
+        job: Job,
+        task: asyncio.Task[JobOutcome],
+        lease_valid_until: float,
+        renewal_interval: float,
+    ) -> float:
+        """Renew a running job's lease and return how long it is now known to be held.
+
+        A short database outage is tolerated while the lease is still safely ours. The
+        caller must stop the handler before the lease can expire, because another
+        worker may then reclaim the job.
+        """
+        started = monotonic()
+        try:
+            # A renewal that outlives the lease is useless, so it never waits longer.
+            async with asyncio.timeout(max(0.1, lease_valid_until - started)):
                 async with self.sessions() as session, session.begin():
                     renewed = await self.execution.renew_lease(
                         session,
@@ -282,23 +334,32 @@ class WorkerBackend(DurableProcessBackend):
                         self.instance_key,
                         self.options.lease_seconds,
                     )
-
-                if not renewed:
-                    # The task may have completed and released its lease while
-                    # the renewal transaction was executing.
-                    if task.done():
-                        return task.result()
-
-                    task.cancel()
-                    with suppress(asyncio.CancelledError):
-                        await task
-                    raise RuntimeError("durable job lease was lost")
-        except asyncio.CancelledError:
-            if not task.done():
-                task.cancel()
-                with suppress(asyncio.CancelledError):
-                    await task
-            raise
+        except Exception as exc:
+            if not is_connection_error(exc):
+                raise
+            self.record_progress()
+            if task.done():
+                return lease_valid_until
+            if monotonic() + renewal_interval >= lease_valid_until:
+                raise DatabaseUnreachableError("durable job lease could not be renewed") from exc
+            logger.warning(
+                "Durable job lease renewal could not reach the database",
+                extra={
+                    "event_name": f"{_event_prefix(self.service_name)}.database.unavailable",
+                    "operation": "renew_lease",
+                    "outcome": "failure",
+                    "normalized_error_code": "DATABASE_UNAVAILABLE",
+                    "exception_type": type(exc).__name__,
+                    "job_id": str(job.id),
+                },
+            )
+            return lease_valid_until
+        self.record_progress()
+        if renewed:
+            return started + self.options.lease_seconds
+        if not task.done():
+            raise RuntimeError("durable job lease was lost")
+        return lease_valid_until
 
     async def _execute(self, job: Job) -> JobOutcome:
         async with self.sessions() as session:
@@ -478,6 +539,21 @@ class SchedulerBackend(DurableProcessBackend):
         return True
 
 
+async def stop_task(task: asyncio.Task[JobOutcome]) -> None:
+    """Cancel a handler that must not outlive its lease loop, however that loop ended."""
+    if task.done():
+        return
+    task.cancel()
+    # Cleanup may fail on the same dead connection; that must not replace the reason
+    # the job is being stopped.
+    with suppress(asyncio.CancelledError, Exception):
+        await task
+
+
+def _event_prefix(service_name: str) -> str:
+    return service_name.removeprefix("lilos-")
+
+
 BackendFactory = Callable[[Settings, RuntimeOptions], DurableProcessBackend]
 
 
@@ -485,7 +561,20 @@ async def run_process(
     backend: DurableProcessBackend,
     stop: asyncio.Event,
 ) -> None:
-    """Run bounded polling until signalled, failing after consecutive database errors."""
+    """Run bounded polling until signalled.
+
+    An unreachable database is waited out with backoff. Other database errors and
+    overrunning cycles end the process after consecutive failures.
+    """
+    with liveness.track() as progress:
+        backend.loop_progress = progress
+        await _poll(backend, stop)
+
+
+async def _poll(backend: DurableProcessBackend, stop: asyncio.Event) -> None:
+    event_prefix = _event_prefix(getattr(backend, "service_name", "process"))
+    unavailable_attempts = 0
+    unavailable_since = 0.0
     delay = backend.options.minimum_poll_seconds
     failures = 0
     next_heartbeat = monotonic()
@@ -503,20 +592,89 @@ async def run_process(
             },
         )
         while not stop.is_set():
+            backend.record_progress()
+            cycle_budget: asyncio.Timeout | None = None
             try:
                 if monotonic() >= next_heartbeat:
                     await backend.heartbeat("running")
                     next_heartbeat = monotonic() + backend.options.heartbeat_seconds
+                    backend.record_progress()
                 if monotonic() >= next_sweep:
                     await backend.sweep()
                     next_sweep = monotonic() + backend.options.sweep_seconds
-                worked = await asyncio.wait_for(
-                    backend.cycle(), timeout=backend.options.cycle_seconds
-                )
+                    backend.record_progress()
+                async with asyncio.timeout(backend.options.cycle_seconds) as cycle_budget:
+                    worked = await backend.cycle()
                 failures = 0
-            except SQLAlchemyError as exc:
-                context = postgres_error_context(exc)
-                if is_deterministic_db_error(exc):
+                if unavailable_attempts:
+                    logger.info(
+                        "Durable process reconnected to the database",
+                        extra={
+                            "event_name": f"{event_prefix}.database.recovered",
+                            "operation": "poll",
+                            "outcome": "success",
+                            "retry_count": unavailable_attempts,
+                            "unavailable_seconds": round(monotonic() - unavailable_since, 1),
+                        },
+                    )
+                    unavailable_attempts = 0
+            except Exception as exc:
+                # A database call that times out raises the same TimeoutError as an
+                # overrunning cycle, so the budget itself says which one happened.
+                if cycle_budget is not None and cycle_budget.expired():
+                    # A single slow cycle used to terminate the process outright, so
+                    # one slow query or a cold connection pool produced a restart
+                    # loop that never made progress: the scheduler crashed roughly
+                    # every 90 seconds in production. Timeouts are counted, so a
+                    # blip is absorbed and a persistent hang still exits loudly.
+                    failures += 1
+                    logger.error(
+                        "Durable process cycle timed out",
+                        extra={
+                            "event_name": "process.cycle.timed_out",
+                            "operation": "poll",
+                            "outcome": "failure",
+                            "normalized_error_code": "PROCESS_CYCLE_TIMEOUT",
+                            "retry_count": failures,
+                            "cycle_seconds": backend.options.cycle_seconds,
+                        },
+                    )
+                    if failures >= backend.options.database_failure_limit:
+                        raise
+                    worked = False
+                elif is_connection_error(exc):
+                    # Never fatal: the pool discards broken connections, so the loop
+                    # recovers by itself once the database is back.
+                    if not unavailable_attempts:
+                        unavailable_since = monotonic()
+                    unavailable_attempts += 1
+                    # The failed call may have used most of the stall threshold, and
+                    # handling it shows the loop is alive.
+                    backend.record_progress()
+                    pause = reconnect_delay(
+                        unavailable_attempts,
+                        base_seconds=backend.options.minimum_poll_seconds,
+                        maximum_seconds=backend.options.maximum_reconnect_seconds,
+                    )
+                    logger.warning(
+                        "Durable process cannot reach the database; retrying",
+                        extra={
+                            "event_name": f"{event_prefix}.database.unavailable",
+                            "operation": "poll",
+                            "outcome": "failure",
+                            "normalized_error_code": "DATABASE_UNAVAILABLE",
+                            "exception_type": type(exc).__name__,
+                            "cause_type": type(exc.__cause__).__name__ if exc.__cause__ else None,
+                            "retry_count": unavailable_attempts,
+                            "retry_in_seconds": round(pause, 2),
+                        },
+                    )
+                    with suppress(TimeoutError):
+                        await asyncio.wait_for(stop.wait(), timeout=pause)
+                    continue
+                elif not isinstance(exc, SQLAlchemyError):
+                    raise
+                elif is_deterministic_db_error(exc):
                     logger.error(
                         "Durable process encountered a deterministic database error",
                         extra={
@@ -525,7 +683,7 @@ async def run_process(
                             "outcome": "failure",
                             "normalized_error_code": "DATABASE_DETERMINISTIC_ERROR",
                             "exception_type": type(exc).__name__,
-                            **context,
+                            **postgres_error_context(exc),
                         },
                     )
                     worked = False
@@ -540,55 +698,12 @@ async def run_process(
                             "normalized_error_code": "DATABASE_UNAVAILABLE",
                             "exception_type": type(exc).__name__,
                             "retry_count": failures,
-                            **context,
+                            **postgres_error_context(exc),
                         },
                     )
                     if failures >= backend.options.database_failure_limit:
                         raise
                     worked = False
-            except TimeoutError:
-                # A single slow cycle used to terminate the process outright, so
-                # one slow query or a cold connection pool produced a restart
-                # loop that never made progress: the scheduler crashed roughly
-                # every 90 seconds in production. Timeouts are now counted the
-                # same way database failures are, so a blip is absorbed and a
-                # genuine hang still exits loudly after the limit rather than
-                # being hidden.
-                failures += 1
-                logger.error(
-                    "Durable process cycle timed out",
-                    extra={
-                        "event_name": "process.cycle.timed_out",
-                        "operation": "poll",
-                        "outcome": "failure",
-                        "normalized_error_code": "PROCESS_CYCLE_TIMEOUT",
-                        "retry_count": failures,
-                        "cycle_seconds": backend.options.cycle_seconds,
-                    },
-                )
-                if failures >= backend.options.database_failure_limit:
-                    raise
-                worked = False
-            except OSError as exc:
-                # ConnectionRefusedError and ConnectionResetError arrive from the
-                # driver socket, not from SQLAlchemy, so they bypassed every
-                # handler above and killed the process. Ordering matters:
-                # TimeoutError is an OSError subclass and is handled above.
-                failures += 1
-                logger.error(
-                    "Durable process lost its database connection",
-                    extra={
-                        "event_name": "process.database.transport_failed",
-                        "operation": "poll",
-                        "outcome": "failure",
-                        "normalized_error_code": "DATABASE_TRANSPORT_UNAVAILABLE",
-                        "exception_type": type(exc).__name__,
-                        "retry_count": failures,
-                    },
-                )
-                if failures >= backend.options.database_failure_limit:
-                    raise
-                worked = False
 
             if worked:
                 delay = backend.options.minimum_poll_seconds
@@ -599,9 +714,12 @@ async def run_process(
                 await asyncio.wait_for(stop.wait(), timeout=delay)
     finally:
         if started:
+            backend.record_progress()
             try:
-                await backend.heartbeat("stopping")
-            except SQLAlchemyError:
+                # Short, so an unreachable database cannot use up the shutdown grace.
+                async with asyncio.timeout(_FINAL_HEARTBEAT_SECONDS):
+                    await backend.heartbeat("stopping")
+            except (SQLAlchemyError, OSError):
                 logger.error(
                     "Final process heartbeat failed",
                     extra={
@@ -611,6 +729,7 @@ async def run_process(
                         "normalized_error_code": "DATABASE_UNAVAILABLE",
                     },
                 )
+        backend.record_progress()
         await backend.close()
         logger.info(
             "Durable process stopped",
@@ -651,6 +770,15 @@ def install_signal_handlers(stop: asyncio.Event) -> None:
             signal.signal(process_signal, request_stop)
 
 
+def create_watchdog(settings: Settings, service_name: str) -> Watchdog:
+    stall_seconds = (
+        settings.scheduler_watchdog_stall_seconds
+        if service_name == "lilos-scheduler"
+        else settings.worker_watchdog_stall_seconds
+    )
+    return Watchdog(liveness, event_prefix=_event_prefix(service_name), stall_seconds=stall_seconds)
+
+
 async def process_main(
     service_name: str,
     runner: Callable[[Settings, asyncio.Event], Awaitable[None]],
@@ -664,7 +792,12 @@ async def process_main(
         validate_process_runtime(settings, service_name)
         stop = asyncio.Event()
         install_signal_handlers(stop)
-        await runner(settings, stop)
+        watchdog = create_watchdog(settings, service_name)
+        watchdog.start()
+        try:
+            await runner(settings, stop)
+        finally:
+            watchdog.stop()
     except Exception as exc:
         safe_configuration_error = str(exc) if isinstance(exc, RuntimeConfigurationError) else None
         logger.error(

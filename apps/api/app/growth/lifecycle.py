@@ -8,6 +8,7 @@ provider evidence.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from sqlalchemy import select
@@ -50,6 +51,7 @@ class GrowthLifecycleService:
         session: AsyncSession,
         *,
         limit: int = 100,
+        progress: Callable[[], None] = lambda: None,
     ) -> GrowthLifecycleSweepResult:
         bounded_limit = min(max(limit, 1), 500)
         initiatives = list(
@@ -65,6 +67,7 @@ class GrowthLifecycleService:
         artifact_transitions = 0
         dispatched = 0
         for candidate in initiatives:
+            progress()
             initiative = await self.growth.reconcile(
                 session,
                 candidate.organization_id,
@@ -99,6 +102,7 @@ class GrowthLifecycleService:
             )
             dispatched += len(newly_dispatched)
 
+        progress()
         measurement = await self.measurement.measure_ready_batch(
             session,
             limit=bounded_limit,
