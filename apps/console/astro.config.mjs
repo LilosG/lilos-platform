@@ -7,10 +7,15 @@ if (
   process.env.CONSOLE_ENV === "staging" ||
   process.env.VERCEL_ENV === "preview"
 ) {
-  execFileSync("uv", ["run", "python", "scripts/validate_staging_console.py"], {
-    cwd: new URL("../../", import.meta.url),
-    stdio: "inherit",
-  });
+  // Run as a module: by path, Python cannot import the repository's `apps` package.
+  execFileSync(
+    "uv",
+    ["run", "python", "-m", "scripts.validate_staging_console"],
+    {
+      cwd: new URL("../../", import.meta.url),
+      stdio: "inherit",
+    },
+  );
 }
 export default defineConfig({
   output: "server",

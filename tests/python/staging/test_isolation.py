@@ -1,6 +1,11 @@
 """Negative configuration cases must fail before any external I/O."""
 
 import hashlib
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -164,6 +169,28 @@ def test_preview_and_stable_staging_exact_config_pass() -> None:
         preview_values()
         | {"VERCEL_ENV": "production", "CONSOLE_EXPECTED_HOST": "console-staging.lilosgrowth.com"}
     )
+
+
+def test_the_console_build_can_run_the_validator() -> None:
+    """Run what astro.config.mjs runs: it must reach the check, not fail to import it."""
+    root = Path(__file__).resolve().parents[3]
+    config = (root / "apps/console/astro.config.mjs").read_text()
+    match = re.search(r'execFileSync\("uv", (\[[^\]]*\])', config)
+    assert match is not None
+    arguments = json.loads(match.group(1))
+    assert arguments[:2] == ["run", "python"]
+
+    completed = subprocess.run(
+        [sys.executable, *arguments[2:]],
+        cwd=root,
+        env={"VERCEL_ENV": "preview"},
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+    assert completed.returncode != 0
+    assert "Missing console staging prerequisite configuration" in completed.stderr
 
 
 def test_staging_refuses_known_production_provider_token() -> None:
