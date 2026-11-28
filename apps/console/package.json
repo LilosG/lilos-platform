@@ -20,7 +20,7 @@
     "@tailwindcss/vite": "^4.3.3",
     "astro": "^7.3.2",
     "tailwindcss": "^4.3.3",
-    "zod": "4.6.1"
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@astrojs/check": "^0.9.10",
@@ -30,7 +30,7 @@
     "@types/node": "^22.20.2",
     "eslint": "^10.8.0",
     "eslint-plugin-astro": "^1.7.0",
-    "happy-dom": "^20.11.2",
+    "happy-dom": "^21.0.4",
     "prettier": "^3.9.6",
     "prettier-plugin-astro": "^0.14.1",
     "stylelint": "^17.14.1",
