@@ -175,7 +175,7 @@ def test_the_console_build_can_run_the_validator() -> None:
     """Run what astro.config.mjs runs: it must reach the check, not fail to import it."""
     root = Path(__file__).resolve().parents[3]
     config = (root / "apps/console/astro.config.mjs").read_text()
-    match = re.search(r'execFileSync\("uv", (\[[^\]]*\])', config)
+    match = re.search(r'execFileSync\(\s*"uv",\s*(\[[^\]]*\])', config)
     assert match is not None
     arguments = json.loads(match.group(1))
     assert arguments[:2] == ["run", "python"]
