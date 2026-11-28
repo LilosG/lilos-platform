@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from sqlalchemy import func, select, update
 
+from apps.api.app.execution import service as execution_service
 from apps.api.app.execution.automations import FAILURE_POLICY, AutomationReason
 from apps.api.app.execution.models import Schedule, WorkflowDefinition, WorkflowVersion
 from apps.api.app.execution.service import ExecutionService
@@ -130,7 +131,7 @@ async def test_every_active_client_gets_one_schedule_at_8am_pacific_on_the_1st(
 
 @pytest.mark.anyio
 async def test_the_scheduler_dispatches_it_and_never_for_an_archived_client(
-    factory: Factory,
+    factory: Factory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     active, _, _ = await seed_org(factory, "Active")
     archived, _, _ = await seed_org(factory, "Archived")
@@ -152,6 +153,15 @@ async def test_the_scheduler_dispatches_it_and_never_for_an_archived_client(
             .where(Schedule.key != REPORT_SCHEDULE_KEY)
             .values(next_run_at=datetime(2030, 1, 1, tzinfo=UTC))
         )
+
+    # Just after the October run fell due. On the real clock, every later month that has
+    # passed since would be due too.
+    class OctoberClock(datetime):
+        @classmethod
+        def now(cls, tz: Any = None) -> OctoberClock:
+            return cls.fromtimestamp((OCTOBER_FIRST + timedelta(minutes=1)).timestamp(), tz)
+
+    monkeypatch.setattr(execution_service, "datetime", OctoberClock)
 
     async with factory.begin() as session:
         service = ExecutionService()
