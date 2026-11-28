@@ -85,6 +85,7 @@ jobs:
   python-static-policy:
     name: Python static and policy validation
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
@@ -130,6 +131,7 @@ jobs:
   python-tests:
     name: Python tests (shard ${{ matrix.shard }})
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -175,6 +177,7 @@ jobs:
   database-integrity:
     name: Database integrity
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     services:
       postgres:
         image: postgres:17
