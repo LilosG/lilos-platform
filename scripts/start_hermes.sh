@@ -6,7 +6,7 @@ export HERMES_HOME="${HERMES_HOME:-/opt/data}"
 export HOME="/opt/data"
 export PATH="/command:/package/admin/s6/command:/opt/hermes/bin:/opt/hermes/.venv/bin:/opt/data/.local/bin:${PATH}"
 
-echo "[lilos-hermes] Render bootstrap starting"
+echo "[lilos-hermes] Bootstrap starting"
 echo "[lilos-hermes] Platform release: ${LILOS_RELEASE}"
 
 # Inspect the persisted schema directly before Hermes reads it. Calling
