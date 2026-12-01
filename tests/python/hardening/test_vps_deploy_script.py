@@ -17,6 +17,7 @@ SERVICES = ("lilos-api", "lilos-hermes", "lilos-worker", "lilos-scheduler")
 FAKE_DOCKER = r"""#!/usr/bin/env bash
 state=$FAKE_STATE
 echo "${LILOS_RELEASE:-none} $*" >>"$state/calls"
+pwd -P >>"$state/directories"
 if [[ $1 == compose ]]; then
     shift
     [[ $1 == -f ]] && shift 2
@@ -61,6 +62,9 @@ def git(cwd: Path, *args: str) -> str:
 
 
 class Host:
+    # Where deploy.sh is started from; None keeps the test runner's directory.
+    start_directory: Path | None = None
+
     def __init__(self, tmp_path: Path) -> None:
         self.origin = tmp_path / "origin"
         self.origin.mkdir()
@@ -109,6 +113,7 @@ class Host:
     def deploy(self, sha: str, **env: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             ["bash", str(DEPLOY), sha],
+            cwd=self.start_directory,
             env=self.env | env,
             capture_output=True,
             text=True,
@@ -168,6 +173,22 @@ def test_unmerged_commit_needs_the_manual_override(host: Host) -> None:
 
     assert host.deploy(host.unmerged, ALLOW_UNMERGED="1").returncode == 0
     assert host.running == host.unmerged
+
+
+def test_docker_runs_from_the_app_directory_wherever_deploy_is_started(
+    host: Host, tmp_path: Path
+) -> None:
+    """Compose stats its working directory, which the caller's may not allow."""
+    elsewhere = tmp_path / "caller-home"
+    elsewhere.mkdir()
+    host.start_directory = elsewhere
+    assert host.deploy(host.main[0]).returncode == 0
+    # A rollback after an unstable release also runs Compose.
+    unstable = host.deploy(host.main[1], FAKE_BAD_RELEASE=host.main[1])
+    assert unstable.returncode != 0
+
+    directories = set(host.read(host.fake / "directories").split())
+    assert directories == {str((host.root / "app").resolve())}
 
 
 @pytest.mark.parametrize("failure", ["FAKE_FAIL_BUILD", "FAKE_FAIL_MIGRATE"])

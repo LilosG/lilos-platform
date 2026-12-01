@@ -238,6 +238,10 @@ main() {
     [[ $TARGET =~ ^[0-9a-f]{40}$ ]] || die "expected a 40-character lowercase commit SHA"
     local rollback=${ROLLBACK:-0} service
 
+    # Compose stats the working directory. A manual `sudo -u lilos-deploy` keeps the
+    # caller's directory, which this user may not be able to read.
+    cd "$APP_DIR" || die "cannot enter $APP_DIR"
+
     # Keep deploying if the SSH session drops, and keep a copy of the output here.
     trap '' HUP PIPE
     exec > >(tee -a "$STATE_DIR/deploy.log") 2>&1
