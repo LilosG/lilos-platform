@@ -1,0 +1,126 @@
+# LILOs production backend on the VPS. Deployed only through scripts/vps/deploy.sh,
+# which supplies LILOS_RELEASE (the 40-character commit being deployed).
+# Secrets live on the host in /opt/lilos/env and are never committed.
+name: lilos
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 20m
+    max-file: "5"
+
+# One backend image runs the API, worker, scheduler and migrations. Only lilos-api
+# declares the build, so Compose builds the shared tag once.
+x-backend: &backend
+  image: lilos-backend:${LILOS_RELEASE:?LILOS_RELEASE is required}
+  pull_policy: never
+  logging: *logging
+  networks: [internal]
+
+services:
+  lilos-api:
+    <<: *backend
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/backend.Dockerfile
+    command: ["sh", "/app/scripts/start_api.sh"]
+    restart: unless-stopped
+    env_file: /opt/lilos/env/api.env
+    environment:
+      LILOS_RELEASE: ${LILOS_RELEASE:?LILOS_RELEASE is required}
+      LILOS_INSTANCE_ID: lilos-api-vps
+      # nginx on the host reaches the published port through this network's gateway.
+      # Uvicorn trusts X-Forwarded-* from that address only, so other containers
+      # cannot spoof the scheme or client address.
+      FORWARDED_ALLOW_IPS: 172.30.250.1
+    # Loopback only. Docker publishes ports ahead of the host firewall, so a bare
+    # "10000:10000" would expose the API to the internet without TLS.
+    ports:
+      - "127.0.0.1:10000:10000"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:10000/health/ready', timeout=8)"
+      interval: 15s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    stop_grace_period: 30s
+    mem_limit: 768m
+
+  lilos-worker:
+    <<: *backend
+    command: ["sh", "/app/scripts/start_worker.sh"]
+    restart: unless-stopped
+    env_file: /opt/lilos/env/worker.env
+    environment:
+      LILOS_RELEASE: ${LILOS_RELEASE:?LILOS_RELEASE is required}
+      LILOS_INSTANCE_ID: lilos-worker-vps
+    stop_grace_period: 300s
+    mem_limit: 1g
+
+  lilos-scheduler:
+    <<: *backend
+    command: ["sh", "/app/scripts/start_scheduler.sh"]
+    restart: unless-stopped
+    env_file: /opt/lilos/env/scheduler.env
+    environment:
+      LILOS_RELEASE: ${LILOS_RELEASE:?LILOS_RELEASE is required}
+      LILOS_INSTANCE_ID: lilos-scheduler-vps
+    stop_grace_period: 60s
+    mem_limit: 384m
+
+  # Private: no published port. Reachable only as lilos-hermes:8642 on this network.
+  lilos-hermes:
+    image: lilos-hermes:${LILOS_RELEASE:?LILOS_RELEASE is required}
+    pull_policy: never
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/hermes.Dockerfile
+    restart: unless-stopped
+    env_file: /opt/lilos/env/hermes.env
+    environment:
+      LILOS_RELEASE: ${LILOS_RELEASE:?LILOS_RELEASE is required}
+      LILOS_INSTANCE_ID: lilos-hermes-vps
+      HERMES_HOME: /opt/data
+    volumes:
+      # Disposable runtime state. start_hermes.sh regenerates its governed settings.
+      - hermes-data:/opt/data
+    healthcheck:
+      # The gateway's unauthenticated liveness route in the pinned image.
+      test: ["CMD", "curl", "--fail", "--silent", "--max-time", "8", "http://127.0.0.1:8642/health"]
+      interval: 15s
+      timeout: 10s
+      retries: 3
+      start_period: 180s
+    stop_grace_period: 30s
+    mem_limit: 1g
+    logging: *logging
+    networks: [internal]
+
+  # Migrations and idempotent catalog seeds. Run by deploy.sh before the new release
+  # starts: docker compose --profile ops run --rm lilos-migrate
+  lilos-migrate:
+    <<: *backend
+    profiles: [ops]
+    command: ["sh", "/app/scripts/predeploy.sh"]
+    restart: "no"
+    env_file: /opt/lilos/env/api.env
+    environment:
+      LILOS_RELEASE: ${LILOS_RELEASE:?LILOS_RELEASE is required}
+      LILOS_INSTANCE_ID: lilos-migrate-vps
+
+networks:
+  # A private bridge for this project. It keeps outbound access (Supabase, Google,
+  # GitHub, OpenRouter), so it is not declared `internal: true`. The subnet is fixed
+  # for FORWARDED_ALLOW_IPS and avoids the VPS uplink range in 172.31.0.0/16.
+  internal:
+    ipam:
+      config:
+        - subnet: 172.30.250.0/24
+          gateway: 172.30.250.1
+
+volumes:
+  hermes-data:

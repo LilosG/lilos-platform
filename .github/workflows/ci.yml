@@ -116,9 +116,6 @@ jobs:
       - name: Dependency audit
         run: uv run pip-audit
 
-      - name: Validate Render Blueprint
-        run: npm run check:render
-
       - name: Verify Python test shard coverage
         run: uv run python scripts/python_test_shards.py --shard-count 4 --verify
 
