@@ -6,9 +6,9 @@ site on a ``PublishingTarget``. Every entry below was read from that repository'
 keeps an empty contract and is validated only against the universal floor of
 title + description, which is safe but publishes less metadata.
 
-Run after a target exists (Render shell):
+Run after a target exists, on the VPS inside the API container:
 
-    LILOS_RELEASE="$RENDER_GIT_COMMIT" python -m scripts.seed_publishing_target_contracts
+    sudo docker compose -p lilos exec lilos-api python -m scripts.seed_publishing_target_contracts
 
 Idempotent: it only writes when the stored contract differs from the recorded one.
 """

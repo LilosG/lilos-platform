@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 const WEB_BASE = "https://lilos-platform-web.vercel.app";
-const API_BASE = "https://lilos-api.onrender.com";
+const API_BASE = "https://api.trylilosgrowth.com";
 const GBP_MODEL = "deepseek/deepseek-v4-flash-0731";
 const RUNTIME_RELEASE = "v2026.8.19";
 const TARGET_ORG_NAME =

@@ -44,7 +44,7 @@ def test_drive_proxy_url_round_trips_signed_file_identity() -> None:
     settings = Settings(
         secret_encryption_key=Fernet.generate_key().decode(),
         github_app_installation_redirect_uri=HttpUrl(
-            "https://lilos-api.onrender.com/api/v1/integrations/github/callback"
+            "https://api.trylilosgrowth.com/api/v1/integrations/github/callback"
         ),
     )
     service = GoogleDriveMediaService()
@@ -67,7 +67,7 @@ def test_drive_proxy_prefers_api_origin_when_multiple_redirect_hosts_exist() -> 
     settings = Settings(
         secret_encryption_key=Fernet.generate_key().decode(),
         google_oauth_redirect_uri=HttpUrl(
-            "https://lilos-api.onrender.com/api/v1/integrations/google/callback"
+            "https://api.trylilosgrowth.com/api/v1/integrations/google/callback"
         ),
         github_app_installation_redirect_uri=HttpUrl(
             "https://lilos-web.vercel.app/api/v1/integrations/github/callback"
@@ -83,7 +83,7 @@ def test_drive_proxy_prefers_api_origin_when_multiple_redirect_hosts_exist() -> 
     )
 
     assert url is not None
-    assert url.startswith("https://lilos-api.onrender.com/api/v1/provider-media/google-drive/")
+    assert url.startswith("https://api.trylilosgrowth.com/api/v1/provider-media/google-drive/")
 
 
 @pytest.mark.anyio
@@ -91,7 +91,7 @@ async def test_provider_media_preflight_proves_exact_public_png_url() -> None:
     content = _valid_png()
 
     def transport(request: httpx.Request) -> httpx.Response:
-        assert request.url == httpx.URL("https://lilos-api.onrender.com/provider-media/test")
+        assert request.url == httpx.URL("https://api.trylilosgrowth.com/provider-media/test")
         assert request.method in {"HEAD", "GET"}
         return httpx.Response(
             200,
@@ -104,7 +104,7 @@ async def test_provider_media_preflight_proves_exact_public_png_url() -> None:
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as client:
         result = await GoogleDriveMediaService().preflight_public_url(
-            "https://lilos-api.onrender.com/provider-media/test",
+            "https://api.trylilosgrowth.com/provider-media/test",
             client=client,
         )
 
@@ -122,7 +122,7 @@ async def test_provider_media_preflight_fails_closed_when_public_url_is_unreacha
     async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as client:
         with pytest.raises(ProviderMediaPreflightError) as exc_info:
             await GoogleDriveMediaService().preflight_public_url(
-                "https://lilos-api.onrender.com/provider-media/test",
+                "https://api.trylilosgrowth.com/provider-media/test",
                 client=client,
             )
 
@@ -144,7 +144,7 @@ async def test_provider_media_preflight_rejects_below_minimum_dimensions() -> No
     async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as client:
         with pytest.raises(ProviderMediaPreflightError) as exc_info:
             await GoogleDriveMediaService().preflight_public_url(
-                "https://lilos-api.onrender.com/provider-media/test",
+                "https://api.trylilosgrowth.com/provider-media/test",
                 client=client,
             )
 
@@ -171,7 +171,7 @@ async def test_provider_media_route_supports_anonymous_head(
     monkeypatch.setattr(GoogleDriveMediaService, "fetch_image", fake_fetch_image)
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=application),
-        base_url="https://lilos-api.onrender.com",
+        base_url="https://api.trylilosgrowth.com",
     ) as client:
         response = await client.head("/api/v1/provider-media/google-drive/signed-token")
 

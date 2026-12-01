@@ -8,9 +8,9 @@ the platform administration routes use -- never a direct write.
 Dry run by default: it resolves the organization and says what it would do. Pass
 `--apply` to perform the transition.
 
-Run (Render shell):
+Run on the VPS, inside the API container:
 
-    LILOS_RELEASE="$RENDER_GIT_COMMIT" python -m scripts.suspend_organization \\
+    sudo docker compose -p lilos exec lilos-api python -m scripts.suspend_organization \\
         --website-domain example.com --apply
 """
 

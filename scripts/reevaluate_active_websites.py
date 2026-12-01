@@ -23,9 +23,9 @@ table. Crawl and analysis execute in the worker after this command enqueues
 them. The Search Console sync runs here, in short separate transactions, so no
 transaction is open while Google is being called.
 
-Run (Render shell):
+Run on the VPS, inside the API container:
 
-    LILOS_RELEASE="$RENDER_GIT_COMMIT" python -m scripts.reevaluate_active_websites
+    sudo docker compose -p lilos exec lilos-api python -m scripts.reevaluate_active_websites
 """
 
 from __future__ import annotations

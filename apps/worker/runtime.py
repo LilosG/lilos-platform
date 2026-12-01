@@ -107,9 +107,9 @@ class OperationalWorkerBackend(WorkerBackend):
 
         The core worker historically capped every attempt by the 270-second
         shutdown grace period. That made the 900-second agent workflow contract
-        unreachable. The process cycle now owns the hard attempt budget; Render
-        may still terminate a deployment after its shutdown grace, in which case
-        the lease sweeper safely reclaims the job on the replacement worker.
+        unreachable. The process cycle now owns the hard attempt budget; a
+        deployment may still stop the container after its shutdown grace, in which
+        case the lease sweeper safely reclaims the job on the replacement worker.
         """
         task = asyncio.create_task(self._execute(job))
         cycle_safe_timeout = max(0.1, self.options.cycle_seconds - 1)

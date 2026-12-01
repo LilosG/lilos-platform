@@ -21,10 +21,10 @@ inside a transaction that is rolled back, so what it prints is what `--apply` wo
 Only ACTIVE organizations are touched. Archived organizations and Wheyland Electric are listed
 as skipped, with no provider call.
 
-Run (Render shell):
+Run on the VPS, inside the API container:
 
-    LILOS_RELEASE="$RENDER_GIT_COMMIT" python -m scripts.recover_stuck_publications
-    LILOS_RELEASE="$RENDER_GIT_COMMIT" python -m scripts.recover_stuck_publications \\
+    sudo docker compose -p lilos exec lilos-api python -m scripts.recover_stuck_publications
+    sudo docker compose -p lilos exec lilos-api python -m scripts.recover_stuck_publications \\
         --apply --actor-id <your platform user id>
 """
 

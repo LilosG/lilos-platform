@@ -1,4 +1,4 @@
-"""Scripts an operator runs from the Render shell: clear one-line failures, audited suspension."""
+"""Scripts an operator runs in a service container: one-line failures, audited suspension."""
 
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ def test_missing_release_is_one_clear_line_and_main_never_runs(
     err = capsys.readouterr().err
     assert ran is False
     assert err.count("\n") == 1 and "Traceback" not in err
-    assert 'LILOS_RELEASE="$RENDER_GIT_COMMIT" python -m scripts.suspend_organization' in err
+    assert "docker compose -p lilos exec lilos-api python -m scripts.suspend_organization" in err
 
     monkeypatch.setenv("LILOS_RELEASE", "   ")  # blank is as good as missing
     assert run_script("suspend_organization", main) == EXIT_BAD_ENVIRONMENT

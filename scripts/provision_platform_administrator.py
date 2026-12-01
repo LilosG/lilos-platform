@@ -18,7 +18,10 @@ and never accepts a raw UUID from the environment.
 
 Never mounted as an HTTP route. Run manually with direct access to the target
 database (`LILOS_DATABASE_URL` already present in the process environment),
-for example as a Render one-off Job on the `lilos-api` service.
+for example on the VPS with:
+
+    sudo docker compose -p lilos exec -e NAME=value lilos-api \\
+        python -m scripts.provision_platform_administrator
 
 Required environment variable:
     PLATFORM_ADMINISTRATOR_EMAIL   Email of the already-registered platform

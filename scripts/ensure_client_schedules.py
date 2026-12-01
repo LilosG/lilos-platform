@@ -28,10 +28,10 @@ Wheyland Electric is excluded by name as well.
 
 Dry run by default: it prints exactly what `--apply` would do.
 
-Run (Render shell):
+Run on the VPS, inside the API container:
 
-    LILOS_RELEASE="$RENDER_GIT_COMMIT" python -m scripts.ensure_client_schedules
-    LILOS_RELEASE="$RENDER_GIT_COMMIT" python -m scripts.ensure_client_schedules --apply
+    sudo docker compose -p lilos exec lilos-api python -m scripts.ensure_client_schedules
+    sudo docker compose -p lilos exec lilos-api python -m scripts.ensure_client_schedules --apply
 """
 
 from __future__ import annotations

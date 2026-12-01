@@ -31,8 +31,9 @@ data — only a user profile, an organization, one active membership, and the
 
 This is never mounted as an HTTP route. Run it manually with direct access to
 the target database (``LILOS_DATABASE_URL`` already present in the process
-environment), for example as a Render one-off Job on the ``lilos-api``
-service, which already carries that configuration.
+environment), for example inside the ``lilos-api`` container on the VPS
+(``sudo docker compose -p lilos exec -e NAME=value lilos-api ...``), which
+already carries that configuration.
 
 Required environment variables (never logged or printed):
     PILOT_OWNER_AUTH_USER_ID   Supabase ``auth.users.id`` (UUID) for the pilot

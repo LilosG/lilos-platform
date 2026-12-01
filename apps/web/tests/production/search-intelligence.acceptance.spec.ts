@@ -19,7 +19,7 @@ import type {
 import { statusLabel } from "../../src/lib/status-language";
 
 const WEB_BASE = "https://lilos-platform-web.vercel.app";
-const API_BASE = "https://lilos-api.onrender.com";
+const API_BASE = "https://api.trylilosgrowth.com";
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 const AUTH_FILE = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),

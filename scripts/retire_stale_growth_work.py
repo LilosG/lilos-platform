@@ -36,10 +36,10 @@ What happens to it:
 * A Content item stuck in `publishing` is reconciled against its pull request first:
   merged -> `published`, closed -> `archived`, still open -> left alone and reported.
 
-Run (Render shell):
+Run on the VPS, inside the API container:
 
-    LILOS_RELEASE="$RENDER_GIT_COMMIT" python -m scripts.retire_stale_growth_work
-    LILOS_RELEASE="$RENDER_GIT_COMMIT" python -m scripts.retire_stale_growth_work --apply
+    sudo docker compose -p lilos exec lilos-api python -m scripts.retire_stale_growth_work
+    sudo docker compose -p lilos exec lilos-api python -m scripts.retire_stale_growth_work --apply
 """
 
 from __future__ import annotations

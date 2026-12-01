@@ -3,8 +3,8 @@
 Hermes is treated as an agent runtime rather than a raw model endpoint. LILOs
 continues to own tenant scope, approved business-fact grounding, cost/latency
 bounds, approvals, audit, and all external provider mutations. The adapter
-uses Hermes' authenticated OpenAI-compatible API server over Render's private
-network.
+uses Hermes' authenticated OpenAI-compatible API server over the private
+service network.
 """
 
 from __future__ import annotations

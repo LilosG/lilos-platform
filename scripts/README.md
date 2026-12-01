@@ -8,12 +8,12 @@ contain credentials or make unapproved external changes.
 silently change existing policy JSON, and creates industry audit events through the application
 service. Apply migrations first and never point it at an unapproved database.
 
-## Render-shell operator scripts
+## Operator scripts
 
-These are run from the Render shell, which has no `uv` and needs the release id:
+These are run on the VPS inside the API container, which already has `LILOS_RELEASE` set:
 
 ```sh
-LILOS_RELEASE="$RENDER_GIT_COMMIT" python -m scripts.<name> <args>
+sudo docker compose -p lilos exec lilos-api python -m scripts.<name> <args>
 ```
 
 | Script                             | What it does                                                                                                                                                                                                                                        |
@@ -25,6 +25,6 @@ LILOS_RELEASE="$RENDER_GIT_COMMIT" python -m scripts.<name> <args>
 | `recover_stuck_publications`       | Reads the provider truth of stuck GBP posts, site changes and review replies and resumes each through its canonical recovery service. A dry run rolls back; `--apply --actor-id <platform user id>` keeps it.                                       |
 | `site_change_dry_run` (local only) | Proves a governed site change against a local clone of a client repo: prints the diff and checks nothing but the approved values changed. Touches no database and opens no pull request.                                                            |
 
-All the Render-shell scripts share `scripts/_cli.py`, so a missing `LILOS_RELEASE` (exit 2), a
+All the operator scripts share `scripts/_cli.py`, so a missing `LILOS_RELEASE` (exit 2), a
 Google connection that needs reconnecting (exit 3) or an unreachable database (exit 1) is reported
 as a single line instead of a traceback.

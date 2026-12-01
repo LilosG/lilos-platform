@@ -12,10 +12,10 @@ no longer exists is reported and skipped, so a second run changes nothing.
 
 Dry run by default: it prints exactly what `--apply` would do.
 
-Run (Render shell):
+Run on the VPS, inside the API container:
 
-    LILOS_RELEASE="$RENDER_GIT_COMMIT" python -m scripts.archive_test_records
-    LILOS_RELEASE="$RENDER_GIT_COMMIT" python -m scripts.archive_test_records --apply
+    sudo docker compose -p lilos exec lilos-api python -m scripts.archive_test_records
+    sudo docker compose -p lilos exec lilos-api python -m scripts.archive_test_records --apply
 """
 
 from __future__ import annotations

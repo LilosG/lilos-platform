@@ -3,17 +3,19 @@
 Repository configuration is implemented; external provisioning is OWNER ACTION
 REQUIRED. Do not import production environment groups or credentials.
 
-1. Approve the four-service Render/Supabase/Vercel budget. Create the separate
+1. Approve the four-service hosting/Supabase/Vercel budget. Create the separate
    `lilos-command-center-staging` Supabase project. Record its project reference
    and the production project reference independently. Use direct PostgreSQL
    (`db.<staging-ref>.supabase.co`, user `postgres`) or Supabase pooler
    (user `postgres.<staging-ref>`) with database `postgres`. All URLs must identify
    this same approved project. Apply migrations only through the API predeploy.
-2. Deploy `render.staging.yaml` manually from reviewed `main`. It has API, worker,
-   scheduler and pinned private Hermes in isolated Oregon staging, no Render DB.
-   Set the `sync: false` values independently: DB/migration URL, Auth issuer/JWKS,
+2. No staging deployment definition is committed: staging needs its own isolated
+   host and a reviewed definition for API, worker, scheduler and pinned private
+   Hermes before it can be deployed. Never reuse the production host, network, env
+   files or database. Apply migrations only through `scripts/predeploy.sh`.
+   Set the secret values independently: DB/migration URL, Auth issuer/JWKS,
    telemetry, web origins, Fernet key, OAuth and GitHub App settings. Generate a new
-   Fernet key with `Fernet.generate_key()`; Render random strings are not Fernet keys.
+   Fernet key with `Fernet.generate_key()`; random strings are not Fernet keys.
    Set `LILOS_STAGING_FORBIDDEN_SECRET_SHA256` to comma-separated SHA256 fingerprints
    of production encryption/OAuth/App/Hermes/inference secrets and provider tokens. Supply fingerprints
    through protected deployment configuration; never copy the secrets. Owner must
@@ -29,7 +31,7 @@ REQUIRED. Do not import production environment groups or credentials.
    this phase creates no console application or auth implementation. Protection
    remains an owner-controlled setting and requires actual deployment verification.
 4. Run `python -m scripts.seed_staging` with the staging-only configuration after
-   the API predeploy catalogs/migrations. Nine synthetic organizations and their
+   the predeploy catalogs/migrations. Nine synthetic organizations and their
    locations/websites/provider scenarios are created idempotently. They remain
    setup-required/prospect rather than claiming activation, ownership, live health
    or successful sync. Use canonical onboarding/entitlements/membership actions

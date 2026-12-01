@@ -1,8 +1,9 @@
-"""Shared entrypoint for the scripts an operator runs from the Render shell.
+"""Shared entrypoint for the scripts an operator runs inside a service container.
 
-The Render shell has no `uv`, so these are run as
+The images run the project environment directly (no `uv`), and the container
+already carries `LILOS_RELEASE`, so on the VPS these are run as
 
-    LILOS_RELEASE="$RENDER_GIT_COMMIT" python -m scripts.<name> <args>
+    sudo docker compose -p lilos exec lilos-api python -m scripts.<name> <args>
 
 `run_script` turns the two failures an operator can actually cause -- forgetting
 `LILOS_RELEASE`, or a Google connection that needs reconnecting -- into a single
@@ -43,8 +44,8 @@ def run_script(name: str, main: Callable[[], Coroutine[Any, Any, int]]) -> int:
     a missing release id, a reconnect-required connection, or a known app error."""
     if not os.environ.get("LILOS_RELEASE", "").strip():
         return _fail(
-            "LILOS_RELEASE is not set. Run it as: "
-            f'LILOS_RELEASE="$RENDER_GIT_COMMIT" python -m scripts.{name} <args>',
+            "LILOS_RELEASE is not set. Run it inside a service container: "
+            f"sudo docker compose -p lilos exec lilos-api python -m scripts.{name} <args>",
             EXIT_BAD_ENVIRONMENT,
         )
     # A script imports only what it uses, which leaves the ORM registry incomplete (a foreign
