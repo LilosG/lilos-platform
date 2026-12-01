@@ -4,8 +4,10 @@ LILOs is Lilos Growth's operating platform: one multi-tenant product for running
 
 ## Stack
 
-- API: FastAPI (`apps/api/app`), worker (`apps/worker`), scheduler (`apps/scheduler`) — Render services `lilos-api`, `lilos-worker`, `lilos-scheduler`.
-- AI runtime: Hermes (`lilos-hermes` private service on Render), invoked through `apps/api/app/agents/`.
+- API: FastAPI (`apps/api/app`), worker (`apps/worker`), scheduler (`apps/scheduler`) — services `lilos-api`, `lilos-worker`, `lilos-scheduler`, run with Docker Compose (`infrastructure/vps/compose.yaml`, project `lilos`) on the Hetzner VPS. Public API origin: `https://api.trylilosgrowth.com` (nginx on the host, TLS by certbot).
+- AI runtime: Hermes (`lilos-hermes`, the same Compose stack, private network only), invoked through `apps/api/app/agents/`.
+- Deploys: automatic. When the CI workflow succeeds for a push to `main`, `.github/workflows/deploy.yml` sends the commit SHA over SSH and the VPS runs `scripts/vps/deploy.sh` (build, migrate, start, health watch, automatic restore of the previous release on failure). Environment values live only on the VPS in `/opt/lilos/env`.
+- Logs on the VPS: `sudo docker compose -p lilos ps` and `sudo docker compose -p lilos logs -f --tail 200 lilos-api` (or another service); deploy output is in `/opt/lilos/state/deploy.log`. Full runbook: `docs/PRODUCTION-DEPLOYMENT.md` (current, unlike the rest of `docs/`).
 - Database: Supabase Postgres (`lilos-production`), migrations in `migrations/` (Alembic).
 - Web: Astro + Tailwind v4. apps/console is the new Command Center front end (Mike's design); apps/web is the current app until switchover. Both deploy on Vercel.
 
@@ -32,7 +34,7 @@ LILOs is Lilos Growth's operating platform: one multi-tenant product for running
 ## Cloud sessions (Claude Code on the web)
 
 - At the start of a cloud session run `source scripts/cloud_session_setup.sh`. It installs dependencies like CI (`npm ci`, `uv sync --locked`), starts a disposable local PostgreSQL with a `lilos_test` database, and exports `LILOS_TEST_DATABASE_URL`. The container's PostgreSQL may be older than CI's 17; CI is the authority.
-- The setup script also points console Playwright at the preinstalled Chromium (`PLAYWRIGHT_CHROMIUM_EXECUTABLE`), so console browser tests and screenshots run in the cloud. apps/web browser tests need Google Chrome and run in CI only. The network is allowlisted (package registries and GitHub), so nothing in a cloud session can reach Render or production. Never point tests at Supabase.
+- The setup script also points console Playwright at the preinstalled Chromium (`PLAYWRIGHT_CHROMIUM_EXECUTABLE`), so console browser tests and screenshots run in the cloud. apps/web browser tests need Google Chrome and run in CI only. The network is allowlisted (package registries and GitHub), so nothing in a cloud session can reach the VPS or production. Never point tests at Supabase.
 - One session per branch, one PR per step; the same rules as the terminal apply.
 
 ## Commands
