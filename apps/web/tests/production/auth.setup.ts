@@ -24,7 +24,7 @@ import * as path from "path";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const AUTH_FILE = path.resolve(__dirname, "../../.auth/production-state.json");
-const API_BASE = "https://lilos-api.onrender.com";
+const API_BASE = "https://api.trylilosgrowth.com";
 const TARGET_ORG_NAME =
   process.env.LILOS_PRODUCTION_ACCEPTANCE_ORG_NAME?.trim() ?? "";
 

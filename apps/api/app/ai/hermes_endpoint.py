@@ -4,7 +4,7 @@ from urllib.parse import urlsplit
 
 
 def normalize_hermes_base_url(base_url: str) -> str:
-    """Return a validated HTTP(S) Hermes origin, accepting Render-style bare hostport values."""
+    """Return a validated HTTP(S) Hermes origin, accepting bare host:port values."""
     normalized = base_url.strip().rstrip("/")
     if not normalized:
         raise ValueError("Hermes base URL is required")

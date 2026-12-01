@@ -166,7 +166,7 @@ async function goToPage(page: import("@playwright/test").Page, path: string) {
 }
 
 const PRODUCTION_WEB_BASE = "https://lilos-platform-web.vercel.app";
-const PRODUCTION_API_BASE = "https://lilos-api.onrender.com";
+const PRODUCTION_API_BASE = "https://api.trylilosgrowth.com";
 
 /**
  * Authenticated API call through the browser page context.
@@ -2364,7 +2364,7 @@ test.describe("13-15. Automations / Worker / Scheduler — real canary", () => {
       recordVerdict(
         "AUTOMATIONS",
         "BLOCKED",
-        "Schedule created but scheduler did not dispatch within 5 min — Render scheduler may not be running",
+        "Schedule created but scheduler did not dispatch within 5 min — the scheduler may not be running",
       );
       recordVerdict(
         "WORKER",
@@ -2463,7 +2463,7 @@ test.describe("13-15. Automations / Worker / Scheduler — real canary", () => {
       recordVerdict(
         "WORKER",
         "BLOCKED",
-        "Worker did not process the scheduled job within poll window — Render worker may not be running",
+        "Worker did not process the scheduled job within poll window — the worker may not be running",
       );
       recordVerdict(
         "SCHEDULER",

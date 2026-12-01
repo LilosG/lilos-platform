@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-export LILOS_RELEASE="${RENDER_GIT_COMMIT:?RENDER_GIT_COMMIT is required}"
+: "${LILOS_RELEASE:?LILOS_RELEASE is required}"
 
 alembic upgrade head
 

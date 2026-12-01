@@ -4,7 +4,7 @@ Dry-run by default: it reports each bucket and changes nothing. ``--apply`` crea
 bucket as private. A bucket that already exists is never altered, and one that is public is
 reported loudly, because a public bucket would expose client photos.
 
-    LILOS_RELEASE="$RENDER_GIT_COMMIT" python -m scripts.ensure_storage_buckets [--apply]
+    sudo docker compose -p lilos exec lilos-api python -m scripts.ensure_storage_buckets [--apply]
 """
 
 from __future__ import annotations

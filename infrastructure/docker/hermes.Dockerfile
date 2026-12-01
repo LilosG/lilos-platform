@@ -3,8 +3,8 @@ FROM ${HERMES_IMAGE}
 
 USER root
 
-COPY --chmod=0755 scripts/render_start_hermes.sh /usr/local/bin/lilos-render-start-hermes
+COPY --chmod=0755 scripts/start_hermes.sh /usr/local/bin/lilos-start-hermes
 COPY infrastructure/hermes/plugins/lilos /opt/hermes/plugins/lilos
 
-ENTRYPOINT ["/usr/local/bin/lilos-render-start-hermes"]
+ENTRYPOINT ["/usr/local/bin/lilos-start-hermes"]
 CMD ["gateway", "run", "--no-supervise", "--external-supervisor"]

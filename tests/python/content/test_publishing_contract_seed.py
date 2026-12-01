@@ -7,7 +7,7 @@ import sys
 
 
 def test_publishing_contract_seed_registers_foreign_key_dependencies() -> None:
-    """The Render pre-deploy seed must resolve PublishingTarget mapper dependencies."""
+    """The pre-deploy seed must resolve PublishingTarget mapper dependencies."""
     code = """
 from scripts.seed_publishing_target_contracts import PublishingTarget
 

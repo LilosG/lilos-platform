@@ -10,7 +10,7 @@ That route reuses the exact same ``AdministrationService.create_entitlement``
 governed service this script calls, attributes the audit event to the
 authenticated platform administrator (instead of the system), and enforces
 the same integrity guards, tenant isolation, and audit logging — without
-requiring direct database access or a Render one-off Job.
+requiring direct database access or a one-off script run.
 
 The original script documentation follows for reference:
 
@@ -37,7 +37,10 @@ provider registration.
 
 Never mounted as an HTTP route. Run manually with direct access to the target
 database (`LILOS_DATABASE_URL` already present in the process environment),
-for example as a Render one-off Job on the `lilos-api` service.
+for example on the VPS with:
+
+    sudo docker compose -p lilos exec -e NAME=value lilos-api \\
+        python -m scripts.provision_gbp_entitlement
 
 Required environment variables:
     GBP_ENTITLEMENT_ORGANIZATION_ID   UUID of the organization to provision.

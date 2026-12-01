@@ -9,9 +9,9 @@ fetched again the next time this runs.
 Each property is isolated: a Google problem with one client is logged and skipped. Re-running is
 safe and only asks Google for months that are still missing.
 
-Run (Render shell):
+Run on the VPS, inside the API container:
 
-    LILOS_RELEASE="$RENDER_GIT_COMMIT" python -m scripts.backfill_report_months
+    sudo docker compose -p lilos exec lilos-api python -m scripts.backfill_report_months
 """
 
 from __future__ import annotations

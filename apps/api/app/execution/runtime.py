@@ -148,7 +148,7 @@ class RuntimeOptions:
 
 def process_instance_key() -> str:
     """Return a bounded non-secret identity for heartbeat and lease ownership."""
-    return (os.getenv("RENDER_INSTANCE_ID") or socket.gethostname())[:128]
+    return (os.getenv("LILOS_INSTANCE_ID") or socket.gethostname())[:128]
 
 
 class DurableProcessBackend:

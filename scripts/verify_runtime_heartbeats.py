@@ -9,19 +9,18 @@ as an HTTP route.
 
 Run manually with direct read access to the target database
 (``LILOS_DATABASE_URL`` already present in the process environment), for
-example as a Render one-off Job on the ``lilos-api`` service, which already
-carries that configuration:
+example inside the ``lilos-api`` container on the VPS, which already carries
+that configuration:
 
-    render jobs create srv-d9oi90ad0e5s73bldhng \\
-      --start-command "python -m scripts.verify_runtime_heartbeats"
+    sudo docker compose -p lilos exec lilos-api python -m scripts.verify_runtime_heartbeats
 
 Optional environment variables (never logged or printed):
     HEARTBEAT_SERVICES            Comma-separated service names to check.
                                    Default: lilos-worker,lilos-scheduler
     HEARTBEAT_ENVIRONMENT         Expected ``environment`` column value.
                                    Default: this process's own LILOS_ENV
-                                   (typically "production" when run on
-                                   Render alongside the API/worker/scheduler).
+                                   (typically "production" when run in
+                                   the production API container).
     HEARTBEAT_MAX_AGE_SECONDS     Freshness window in seconds. Default: 120
                                    (8x the runtime's default 15s heartbeat
                                    interval, allowing for one or two missed

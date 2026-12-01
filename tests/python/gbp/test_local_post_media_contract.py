@@ -30,7 +30,7 @@ class _StubAdapter(GoogleBusinessProfileAdapter):
 @pytest.mark.anyio
 async def test_local_post_preserves_media_and_cta_for_google() -> None:
     adapter = _StubAdapter()
-    source_url = "https://lilos-api.onrender.com/api/v1/provider-media/google-drive/signed-token"
+    source_url = "https://api.trylilosgrowth.com/api/v1/provider-media/google-drive/signed-token"
     target_url = "https://wheylandelectric.com/electrical-panel-upgrades/"
 
     await adapter.create_local_post(
