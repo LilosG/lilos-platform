@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from apps.api.app.audit.contracts import AuditEventCreate
 from apps.api.app.audit.enums import AuditActorType, AuditResult
 from apps.api.app.audit.metadata import JsonValue
+from apps.api.app.audit.models import AuditEvent
 from apps.api.app.audit.service import AuditEventService
 from apps.api.app.config import Settings
 from apps.api.app.integrations.adapter_factory import gbp_adapter
@@ -349,6 +350,28 @@ class ReviewIngestionService:
                 if resp.review_id not in latest_responses:
                     latest_responses[resp.review_id] = resp
 
+        confirmed_lilos_response_ids: set[UUID] = set()
+        candidate_lilos_ids = [
+            resp.id
+            for resp in latest_responses.values()
+            if resp.generated_by_type != PROVIDER_OBSERVED_TYPE and resp.status == "published"
+        ]
+        if candidate_lilos_ids:
+            confirmed_lilos_response_ids = {
+                rid
+                for rid in (
+                    await session.scalars(
+                        select(AuditEvent.resource_id).where(
+                            AuditEvent.organization_id == organization_id,
+                            AuditEvent.location_id == location_id,
+                            AuditEvent.event_type == "reviews.response.provider_confirmed",
+                            AuditEvent.resource_id.in_(candidate_lilos_ids),
+                        )
+                    )
+                ).all()
+                if rid is not None
+            }
+
         observed_at = datetime.now(UTC)
         unchanged_review_ids: list[UUID] = []
         ingested = 0
@@ -391,14 +414,19 @@ class ReviewIngestionService:
                         not in ("published", "publishing", "reconciliation_required")
                     )
                 else:
-                    reply_same = (
-                        latest_resp is not None
-                        and latest_resp.status == "published"
-                        and latest_resp.response_text.strip() == provider_reply.comment.strip()
-                        and latest_resp.external_response_id == provider_reply.external_response_id
-                        and lilos_publication_confirmation_lifecycle(provider_reply)
-                        == ("published", "responded", None)
-                    )
+                    if (
+                        latest_resp is None
+                        or latest_resp.status != "published"
+                        or latest_resp.response_text.strip() != provider_reply.comment.strip()
+                        or latest_resp.external_response_id != provider_reply.external_response_id
+                        or lilos_publication_confirmation_lifecycle(provider_reply)
+                        != ("published", "responded", None)
+                    ):
+                        reply_same = False
+                    elif latest_resp.generated_by_type == PROVIDER_OBSERVED_TYPE:
+                        reply_same = latest_resp.content_hash == provider_reply_hash(provider_reply)
+                    else:
+                        reply_same = latest_resp.id in confirmed_lilos_response_ids
                 if current_hashes.get(existing.id) == digest and reviewer_same and reply_same:
                     unchanged_review_ids.append(existing.id)
                     updated += 1
