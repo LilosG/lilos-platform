@@ -322,9 +322,9 @@ class ReviewIngestionService:
                 await session.execute(
                     select(ReviewRevision.review_id, ReviewRevision.content_hash).where(
                         ReviewRevision.organization_id == organization_id,
-                        tuple_(
-                            ReviewRevision.review_id, ReviewRevision.revision_number
-                        ).in_(rev_pairs),
+                        tuple_(ReviewRevision.review_id, ReviewRevision.revision_number).in_(
+                            rev_pairs
+                        ),
                     )
                 )
             ).all():
@@ -398,11 +398,7 @@ class ReviewIngestionService:
                         and provider_reply.policy_violation is None
                         and provider_reply.state == PROVIDER_REPLY_STATE_UNSPECIFIED
                     )
-                if (
-                    current_hashes.get(existing.id) == digest
-                    and reviewer_same
-                    and reply_same
-                ):
+                if current_hashes.get(existing.id) == digest and reviewer_same and reply_same:
                     unchanged_review_ids.append(existing.id)
                     updated += 1
                     seen_review_ids.add(external_review_id)
@@ -435,9 +431,7 @@ class ReviewIngestionService:
             for idx in range(0, len(unchanged_review_ids), 1000):
                 chunk = unchanged_review_ids[idx : idx + 1000]
                 await session.execute(
-                    update(Review)
-                    .where(Review.id.in_(chunk))
-                    .values(last_synced_at=observed_at)
+                    update(Review).where(Review.id.in_(chunk)).values(last_synced_at=observed_at)
                 )
 
         # Reached only when every review above ingested: a raised ingest skips this entirely.
