@@ -6,7 +6,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, JsonValue, TypeAdapter
-from sqlalchemy import select
+from sqlalchemy import select, tuple_
 
 from apps.api.app.audit.models import AuditEvent
 from apps.api.app.authentication.dependencies import Authenticated, get_authenticated_principal
@@ -214,24 +214,15 @@ async def source_view(
     )
 
 
-async def item_view(session: Session, review: Review) -> ReviewInventoryItem:
-    revision = await session.scalar(
-        select(ReviewRevision).where(
-            ReviewRevision.organization_id == review.organization_id,
-            ReviewRevision.review_id == review.id,
-            ReviewRevision.revision_number == review.current_revision_number,
-        )
-    )
-    response = await session.scalar(
-        select(ReviewResponseRevision)
-        .where(
-            ReviewResponseRevision.organization_id == review.organization_id,
-            ReviewResponseRevision.location_id == review.location_id,
-            ReviewResponseRevision.review_id == review.id,
-        )
-        .order_by(ReviewResponseRevision.revision_number.desc())
-        .limit(1)
-    )
+ReviewerIdentity = Literal["named", "anonymous", "unknown"]
+_REVIEWER_IDENTITY_ADAPTER: TypeAdapter[ReviewerIdentity] = TypeAdapter(ReviewerIdentity)
+
+
+def _build_inventory_item(
+    review: Review,
+    revision: ReviewRevision | None,
+    response: ReviewResponseRevision | None,
+) -> ReviewInventoryItem:
     return ReviewInventoryItem(
         id=review.id,
         location_id=review.location_id,
@@ -240,9 +231,7 @@ async def item_view(session: Session, review: Review) -> ReviewInventoryItem:
         provider=review.provider,
         external_review_id=review.external_review_id,
         reviewer_reference=review.reviewer_reference,
-        reviewer_identity=TypeAdapter(Literal["named", "anonymous", "unknown"]).validate_python(
-            review.reviewer_identity
-        ),
+        reviewer_identity=_REVIEWER_IDENTITY_ADAPTER.validate_python(review.reviewer_identity),
         reviewer_display_name=review.reviewer_display_name,
         reviewer_photo_url=review.reviewer_photo_url,
         rating=float(review.rating) if review.rating is not None else None,
@@ -256,6 +245,62 @@ async def item_view(session: Session, review: Review) -> ReviewInventoryItem:
         response_status=response.status if response else None,
         response_text=response.response_text if response else None,
     )
+
+
+async def item_views(
+    session: Session,
+    organization_id: UUID,
+    location_id: UUID,
+    reviews: list[Review],
+) -> list[ReviewInventoryItem]:
+    if not reviews:
+        return []
+    review_ids = [r.id for r in reviews]
+    rev_pairs = [(r.id, r.current_revision_number) for r in reviews]
+
+    revisions_by_review: dict[UUID, ReviewRevision] = {
+        rev.review_id: rev
+        for rev in (
+            await session.scalars(
+                select(ReviewRevision).where(
+                    ReviewRevision.organization_id == organization_id,
+                    tuple_(ReviewRevision.review_id, ReviewRevision.revision_number).in_(rev_pairs),
+                )
+            )
+        ).all()
+    }
+
+    latest_responses_by_review: dict[UUID, ReviewResponseRevision] = {}
+    for resp in (
+        await session.scalars(
+            select(ReviewResponseRevision)
+            .where(
+                ReviewResponseRevision.organization_id == organization_id,
+                ReviewResponseRevision.location_id == location_id,
+                ReviewResponseRevision.review_id.in_(review_ids),
+            )
+            .distinct(ReviewResponseRevision.review_id)
+            .order_by(
+                ReviewResponseRevision.review_id,
+                ReviewResponseRevision.revision_number.desc(),
+            )
+        )
+    ).all():
+        latest_responses_by_review[resp.review_id] = resp
+
+    return [
+        _build_inventory_item(
+            review,
+            revisions_by_review.get(review.id),
+            latest_responses_by_review.get(review.id),
+        )
+        for review in reviews
+    ]
+
+
+async def item_view(session: Session, review: Review) -> ReviewInventoryItem:
+    rendered = await item_views(session, review.organization_id, review.location_id, [review])
+    return rendered[0]
 
 
 @router.get("", response_model=ReviewsWorkspace)
@@ -307,7 +352,7 @@ async def workspace(
         awaiting_response_count=sum(by_status.get(k, 0) for k in FILTER_STATUSES["needs_response"])
         if evidence
         else None,
-        items=[await item_view(session, item) for item in items],
+        items=await item_views(session, organization_id, selected, items),
         next_offset=offset + 50 if more else None,
         can_ingest=source.mapping_status == "confirmed"
         and source.connection_status == "connected"
