@@ -396,8 +396,8 @@ class ReviewIngestionService:
                         and latest_resp.status == "published"
                         and latest_resp.response_text.strip() == provider_reply.comment.strip()
                         and latest_resp.external_response_id == provider_reply.external_response_id
-                        and provider_reply.policy_violation is None
-                        and provider_reply.state == PROVIDER_REPLY_STATE_UNSPECIFIED
+                        and lilos_publication_confirmation_lifecycle(provider_reply)
+                        == ("published", "responded", None)
                     )
                 if current_hashes.get(existing.id) == digest and reviewer_same and reply_same:
                     unchanged_review_ids.append(existing.id)
