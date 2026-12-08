@@ -291,33 +291,6 @@ class IntegrationDirectoryService:
         result: list[dict[str, object]] = []
         freshness_observed_at = datetime.now(UTC)
 
-        has_location_mappings = any(m.resource_type == "location" for m in mappings)
-        gbp_by_integration_id: dict[UUID, GBPLocation] = {}
-        gbp_by_fallback: dict[tuple[UUID, str], GBPLocation] = {}
-        if has_location_mappings:
-            all_gbp_locs = (
-                await session.scalars(
-                    select(GBPLocation)
-                    .where(
-                        GBPLocation.organization_id == organization_id,
-                        GBPLocation.connection_id == connection_id,
-                    )
-                    .order_by(GBPLocation.last_discovered_at.desc())
-                )
-            ).all()
-            for loc in all_gbp_locs:
-                if (
-                    loc.integration_resource_id is not None
-                    and loc.integration_resource_id not in gbp_by_integration_id
-                ):
-                    gbp_by_integration_id[loc.integration_resource_id] = loc
-                if (
-                    loc.integration_resource_id is None
-                    and loc.location_id is not None
-                    and (loc.location_id, loc.external_location_id) not in gbp_by_fallback
-                ):
-                    gbp_by_fallback[(loc.location_id, loc.external_location_id)] = loc
-
         for mapping in mappings:
             display_name = None
             last_synced_at: str | None = None
@@ -327,11 +300,27 @@ class IntegrationDirectoryService:
             write_enabled: bool | None = None
 
             if mapping.resource_type == "location":
-                gbp_loc = gbp_by_integration_id.get(mapping.id)
-                if gbp_loc is None and mapping.platform_resource_id is not None:
-                    gbp_loc = gbp_by_fallback.get(
-                        (mapping.platform_resource_id, mapping.external_resource_id)
+                # ProviderResourceMapping.platform_resource_id is the platform
+                # Location.id, not GBPLocation.id. Resolve the GBP row through
+                # the canonical integration mapping (with location-id fallback
+                # for older rows) and use its actual provider sync timestamp.
+                identity_predicate = GBPLocation.integration_resource_id == mapping.id
+                if mapping.platform_resource_id is not None:
+                    identity_predicate = identity_predicate | (
+                        (GBPLocation.integration_resource_id.is_(None))
+                        & (GBPLocation.location_id == mapping.platform_resource_id)
+                        & (GBPLocation.external_location_id == mapping.external_resource_id)
                     )
+                gbp_loc = await session.scalar(
+                    select(GBPLocation)
+                    .where(
+                        GBPLocation.organization_id == organization_id,
+                        GBPLocation.connection_id == connection_id,
+                        identity_predicate,
+                    )
+                    .order_by(GBPLocation.last_discovered_at.desc())
+                    .limit(1)
+                )
                 if gbp_loc is not None:
                     display_name = gbp_loc.business_name
                     gbp_location_id = str(gbp_loc.id)
