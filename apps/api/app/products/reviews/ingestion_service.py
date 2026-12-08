@@ -387,7 +387,8 @@ class ReviewIngestionService:
                 if provider_reply is None:
                     reply_same = latest_resp is None or (
                         latest_resp.generated_by_type != PROVIDER_OBSERVED_TYPE
-                        and latest_resp.status not in ("publishing", "reconciliation_required")
+                        and latest_resp.status
+                        not in ("published", "publishing", "reconciliation_required")
                     )
                 else:
                     reply_same = (
