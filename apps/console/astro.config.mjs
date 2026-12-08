@@ -19,7 +19,7 @@ if (
 }
 export default defineConfig({
   output: "server",
-  adapter: vercel(),
+  adapter: vercel({ maxDuration: 60 }),
   trailingSlash: "always",
   devToolbar: { enabled: false },
   vite: { plugins: [tailwindcss()] },

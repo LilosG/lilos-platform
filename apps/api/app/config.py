@@ -59,8 +59,8 @@ class Settings(BaseSettings):
     migration_database_url: PostgresDsn | None = None
     test_database_url: PostgresDsn | None = None
     database_connect_timeout_seconds: Annotated[float, Field(gt=0, le=30)] = 5.0
-    database_pool_size: Annotated[int, Field(ge=1, le=10)] = 2
-    database_max_overflow: Annotated[int, Field(ge=0, le=10)] = 0
+    database_pool_size: Annotated[int, Field(ge=1, le=20)] = 6
+    database_max_overflow: Annotated[int, Field(ge=0, le=20)] = 4
     # Worker and scheduler connections only. They have no request deadline or health
     # check, so every database wait is bounded. The statement timeout sits well above
     # any single query a job runs; it does not limit how long a job or crawl may take.

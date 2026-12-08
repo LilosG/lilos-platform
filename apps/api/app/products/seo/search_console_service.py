@@ -758,6 +758,7 @@ class SearchConsoleService:
 
         from datetime import date as date_type
 
+        daily_values_by_key: dict[tuple[datetime, datetime, str], dict[str, object]] = {}
         for row in daily_rows:
             date_val = row.keys[0] if row.keys else ""
             if not date_val:
@@ -771,50 +772,58 @@ class SearchConsoleService:
             day_dt = date_type.fromisoformat(date_val)
             day_start = datetime(day_dt.year, day_dt.month, day_dt.day, tzinfo=UTC)
             day_end = day_start + timedelta(days=1)
-            existing = await session.scalar(
-                select(SEOSearchObservation).where(
-                    SEOSearchObservation.search_property_id == property_row.id,
-                    SEOSearchObservation.date_start == day_start,
-                    SEOSearchObservation.date_end == day_end,
-                    SEOSearchObservation.dimension_hash == day_dim_hash,
-                )
+            daily_values_by_key[(day_start, day_end, day_dim_hash)] = {
+                "organization_id": organization_id,
+                "search_property_id": property_row.id,
+                "website_id": property_row.website_id,
+                "page_id": None,
+                "query": None,
+                "date_start": day_start,
+                "date_end": day_end,
+                "dimensions": day_dims,
+                "dimension_hash": day_dim_hash,
+                "mapping_state": None,
+                "mapping_basis": None,
+                "mapping_limitation": None,
+                "resolver_version": None,
+                "clicks": row.clicks,
+                "impressions": row.impressions,
+                "ctr": row.ctr,
+                "position": row.position,
+                "quality_status": "valid",
+                "partial": False,
+            }
+        daily_values = list(daily_values_by_key.values())
+        for offset in range(0, len(daily_values), PAGE_OBSERVATION_CHUNK_SIZE):
+            statement = pg_insert(SEOSearchObservation).values(
+                daily_values[offset : offset + PAGE_OBSERVATION_CHUNK_SIZE]
             )
-            if existing is not None:
-                existing.clicks = row.clicks
-                existing.impressions = row.impressions
-                existing.ctr = row.ctr
-                existing.position = row.position
-                existing.query = None
-                existing.dimensions = day_dims
-                existing.quality_status = "valid"
-                existing.partial = False
-                existing.website_id = property_row.website_id
-                existing.mapping_state = None
-                existing.mapping_basis = None
-                existing.mapping_limitation = None
-                existing.resolver_version = None
-            else:
-                session.add(
-                    SEOSearchObservation(
-                        organization_id=organization_id,
-                        search_property_id=property_row.id,
-                        website_id=property_row.website_id,
-                        page_id=None,
-                        query=None,
-                        date_start=day_start,
-                        date_end=day_end,
-                        dimensions=day_dims,
-                        dimension_hash=day_dim_hash,
-                        clicks=row.clicks,
-                        impressions=row.impressions,
-                        ctr=row.ctr,
-                        position=row.position,
-                        quality_status="valid",
-                        partial=False,
+            statement = statement.on_conflict_do_update(
+                constraint="uq_seo_search_observation",
+                set_={
+                    key: getattr(statement.excluded, key)
+                    for key in (
+                        "website_id",
+                        "page_id",
+                        "query",
+                        "dimensions",
+                        "mapping_state",
+                        "mapping_basis",
+                        "mapping_limitation",
+                        "resolver_version",
+                        "clicks",
+                        "impressions",
+                        "ctr",
+                        "position",
+                        "quality_status",
+                        "partial",
                     )
-                )
-            upserted += 1
+                },
+            )
+            await session.execute(statement)
+        upserted += len(daily_values)
 
+        query_values_by_hash: dict[str, dict[str, object]] = {}
         for row in query_rows:
             q = row.keys[0] if row.keys else ""
             query_dims: dict[str, object] = {
@@ -823,53 +832,56 @@ class SearchConsoleService:
                 "website_id": str(property_row.website_id),
             }
             query_dim_hash = _dimension_hash(query_dims)
-            existing = await session.scalar(
-                select(SEOSearchObservation).where(
-                    SEOSearchObservation.search_property_id == property_row.id,
-                    SEOSearchObservation.date_start == start,
-                    SEOSearchObservation.date_end == window_end,
-                    SEOSearchObservation.dimension_hash == query_dim_hash,
-                )
+            query_values_by_hash[query_dim_hash] = {
+                "organization_id": organization_id,
+                "search_property_id": property_row.id,
+                "website_id": property_row.website_id,
+                "mapping_state": "unknown",
+                "mapping_basis": None,
+                "mapping_limitation": "Query-only evidence does not identify a landing page.",
+                "resolver_version": RESOLVER_VERSION,
+                "page_id": None,
+                "query": q or None,
+                "date_start": start,
+                "date_end": window_end,
+                "dimensions": query_dims,
+                "dimension_hash": query_dim_hash,
+                "clicks": row.clicks,
+                "impressions": row.impressions,
+                "ctr": row.ctr,
+                "position": row.position,
+                "quality_status": "valid",
+                "partial": False,
+            }
+        query_values = list(query_values_by_hash.values())
+        for offset in range(0, len(query_values), PAGE_OBSERVATION_CHUNK_SIZE):
+            statement = pg_insert(SEOSearchObservation).values(
+                query_values[offset : offset + PAGE_OBSERVATION_CHUNK_SIZE]
             )
-            if existing is not None:
-                existing.clicks = row.clicks
-                existing.impressions = row.impressions
-                existing.ctr = row.ctr
-                existing.position = row.position
-                existing.query = q or None
-                existing.dimensions = query_dims
-                existing.quality_status = "valid"
-                existing.partial = False
-                existing.website_id = property_row.website_id
-                existing.mapping_state = "unknown"
-                existing.mapping_limitation = (
-                    "Query-only evidence does not identify a landing page."
-                )
-                existing.resolver_version = RESOLVER_VERSION
-            else:
-                session.add(
-                    SEOSearchObservation(
-                        organization_id=organization_id,
-                        search_property_id=property_row.id,
-                        website_id=property_row.website_id,
-                        mapping_state="unknown",
-                        mapping_limitation="Query-only evidence does not identify a landing page.",
-                        resolver_version=RESOLVER_VERSION,
-                        page_id=None,
-                        query=q or None,
-                        date_start=start,
-                        date_end=window_end,
-                        dimensions=query_dims,
-                        dimension_hash=query_dim_hash,
-                        clicks=row.clicks,
-                        impressions=row.impressions,
-                        ctr=row.ctr,
-                        position=row.position,
-                        quality_status="valid",
-                        partial=False,
+            statement = statement.on_conflict_do_update(
+                constraint="uq_seo_search_observation",
+                set_={
+                    key: getattr(statement.excluded, key)
+                    for key in (
+                        "website_id",
+                        "page_id",
+                        "query",
+                        "dimensions",
+                        "mapping_state",
+                        "mapping_basis",
+                        "mapping_limitation",
+                        "resolver_version",
+                        "clicks",
+                        "impressions",
+                        "ctr",
+                        "position",
+                        "quality_status",
+                        "partial",
                     )
-                )
-            upserted += 1
+                },
+            )
+            await session.execute(statement)
+        upserted += len(query_values)
 
         upserted += await self._store_page_rows(
             session,

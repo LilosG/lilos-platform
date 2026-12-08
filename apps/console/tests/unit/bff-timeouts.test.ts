@@ -13,6 +13,8 @@ const settings = {
 };
 const userId = "11111111-1111-4111-8111-111111111111";
 const org = "22222222-2222-4222-8222-222222222222";
+const loc = "33333333-3333-4333-8333-333333333333";
+const rev = "44444444-4444-4444-8444-444444444444";
 const locals = (): App.Locals => ({
   settings,
   userId,
@@ -30,24 +32,32 @@ const reply = () =>
 afterEach(() => vi.restoreAllMocks());
 
 describe("BFF request timeouts", () => {
-  it("gives only the draft-narrative route a longer timeout", () => {
+  it("gives only the AI drafting routes a longer timeout", () => {
     const longer = routes.filter((route) => "timeoutMs" in route);
-    expect(longer).toHaveLength(1);
-    expect(
-      longer[0].pattern.test(
+    expect(longer).toHaveLength(2);
+    const narrative = longer.find((r) =>
+      r.pattern.test(
         `organizations/${org}/command-center/reports/2026-09/previous/1/draft-narrative/`,
       ),
-    ).toBe(true);
-    expect((longer[0] as { timeoutMs: number }).timeoutMs).toBe(
+    );
+    const reviewDraft = longer.find((r) =>
+      r.pattern.test(
+        `organizations/${org}/locations/${loc}/reviews/${rev}/responses/ai-draft/`,
+      ),
+    );
+    expect((narrative as { timeoutMs: number } | undefined)?.timeoutMs).toBe(
       DRAFT_NARRATIVE_TIMEOUT_MS,
+    );
+    expect((reviewDraft as { timeoutMs: number } | undefined)?.timeoutMs).toBe(
+      120_000,
     );
     expect(DRAFT_NARRATIVE_TIMEOUT_MS).toBe(200_000);
   });
 
-  it("applies it to the draft POST and keeps 10 s and 30 s for the rest", async () => {
+  it("applies route timeouts to AI POSTs and keeps 25 s GET / 30 s POST defaults", async () => {
     const timeout = vi.spyOn(AbortSignal, "timeout");
     const base = `organizations/${org}/command-center/reports`;
-    const post = () =>
+    const post = (body = "{}") =>
       new Request("https://console.test/api/action/", {
         method: "POST",
         headers: {
@@ -55,7 +65,7 @@ describe("BFF request timeouts", () => {
           "Content-Type": "application/json",
           "X-CSRF-Token": csrfToken("session-1", userId, settings.csrfSecret),
         },
-        body: "{}",
+        body,
       });
     const run = async (request: Request, path: string) => {
       timeout.mockClear();
@@ -70,11 +80,22 @@ describe("BFF request timeouts", () => {
     expect(
       await run(post(), `${base}/2026-09/previous/1/draft-narrative/`),
     ).toBe(200_000);
+    expect(
+      await run(
+        post(
+          JSON.stringify({
+            review_revision_id: rev,
+            idempotency_key: "idem-key-1234",
+          }),
+        ),
+        `organizations/${org}/locations/${loc}/reviews/${rev}/responses/ai-draft/`,
+      ),
+    ).toBe(120_000);
     expect(await run(post(), `${base}/2026-09/previous/1/approve/`)).toBe(
       30_000,
     );
     expect(
       await run(new Request("https://console.test/api/action/"), `${base}/`),
-    ).toBe(10_000);
+    ).toBe(25_000);
   });
 });

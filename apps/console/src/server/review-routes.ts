@@ -39,16 +39,19 @@ export const reviewRoutes = [
       })
       .strict(),
   ),
-  route(
-    `${reviews}/${uuid}/responses/ai-draft`,
-    "POST",
-    z
-      .object({
-        review_revision_id: z.uuid(),
-        idempotency_key: key,
-      })
-      .strict(),
-  ),
+  {
+    ...route(
+      `${reviews}/${uuid}/responses/ai-draft`,
+      "POST",
+      z
+        .object({
+          review_revision_id: z.uuid(),
+          idempotency_key: key,
+        })
+        .strict(),
+    ),
+    timeoutMs: 120_000,
+  },
   route(
     `${reviews}/${uuid}/responses/${uuid}/approve`,
     "POST",

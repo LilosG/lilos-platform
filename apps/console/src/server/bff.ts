@@ -296,7 +296,7 @@ export async function forward(
           "timeoutMs" in route && route.timeoutMs
             ? route.timeoutMs
             : request.method === "GET"
-              ? 10000
+              ? 25000
               : 30000,
         ),
         headers: {

@@ -13,7 +13,7 @@ from enum import StrEnum
 from typing import Any, cast
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.app.audit.contracts import AuditEventCreate
@@ -299,6 +299,58 @@ class ReviewIngestionService:
         )
         raw_reviews = await self.adapter.list_reviews(token, location_name)
 
+        # Pre-load existing reviews, current revision hashes, and latest responses in 3 set-based
+        # queries so unchanged reviews do not trigger N*5 sequential SQL round-trips.
+        from apps.api.app.products.reviews.service import review_hash
+
+        existing_reviews = {
+            r.external_review_id: r
+            for r in (
+                await session.scalars(
+                    select(Review).where(
+                        Review.organization_id == organization_id,
+                        Review.integration_resource_id == mapping.id,
+                    )
+                )
+            ).all()
+        }
+        current_hashes: dict[UUID, str] = {}
+        latest_responses: dict[UUID, ReviewResponseRevision] = {}
+        if existing_reviews:
+            rev_pairs = [(r.id, r.current_revision_number) for r in existing_reviews.values()]
+            for rev_id, content_hash in (
+                await session.execute(
+                    select(ReviewRevision.review_id, ReviewRevision.content_hash).where(
+                        ReviewRevision.organization_id == organization_id,
+                        tuple_(
+                            ReviewRevision.review_id, ReviewRevision.revision_number
+                        ).in_(rev_pairs),
+                    )
+                )
+            ).all():
+                current_hashes[rev_id] = content_hash
+
+            for resp in (
+                await session.scalars(
+                    select(ReviewResponseRevision)
+                    .where(
+                        ReviewResponseRevision.organization_id == organization_id,
+                        ReviewResponseRevision.location_id == location_id,
+                        ReviewResponseRevision.review_id.in_(
+                            [r.id for r in existing_reviews.values()]
+                        ),
+                    )
+                    .order_by(
+                        ReviewResponseRevision.review_id,
+                        ReviewResponseRevision.revision_number.desc(),
+                    )
+                )
+            ).all():
+                if resp.review_id not in latest_responses:
+                    latest_responses[resp.review_id] = resp
+
+        observed_at = datetime.now(UTC)
+        unchanged_review_ids: list[UUID] = []
         ingested = 0
         updated = 0
         seen_review_ids: set[str] = set()
@@ -321,6 +373,41 @@ class ReviewIngestionService:
             provider_reply = _normalize_provider_reply(
                 raw, external_response_id=external_response_id
             )
+            reviewer = _normalize_reviewer(raw)
+
+            existing = existing_reviews.get(external_review_id)
+            if existing is not None and existing.status != REVIEW_REMOVED:
+                digest = review_hash(rating, None, body)
+                reviewer_same = (
+                    existing.reviewer_identity == reviewer.identity
+                    and existing.reviewer_display_name == reviewer.display_name
+                    and existing.reviewer_photo_url == reviewer.photo_url
+                )
+                latest_resp = latest_responses.get(existing.id)
+                if provider_reply is None:
+                    reply_same = latest_resp is None or (
+                        latest_resp.generated_by_type != PROVIDER_OBSERVED_TYPE
+                        and latest_resp.status not in ("publishing", "reconciliation_required")
+                    )
+                else:
+                    reply_same = (
+                        latest_resp is not None
+                        and latest_resp.status == "published"
+                        and latest_resp.response_text.strip() == provider_reply.comment.strip()
+                        and latest_resp.external_response_id == provider_reply.external_response_id
+                        and provider_reply.policy_violation is None
+                        and provider_reply.state == PROVIDER_REPLY_STATE_UNSPECIFIED
+                    )
+                if (
+                    current_hashes.get(existing.id) == digest
+                    and reviewer_same
+                    and reply_same
+                ):
+                    unchanged_review_ids.append(existing.id)
+                    updated += 1
+                    seen_review_ids.add(external_review_id)
+                    continue
+
             _review, _revision, created = await self.reviews.ingest(
                 session,
                 organization_id=organization_id,
@@ -335,13 +422,23 @@ class ReviewIngestionService:
                 updated_at=updated_at,
                 correlation_id=correlation_id,
                 provider_reply=provider_reply,
-                reviewer=_normalize_reviewer(raw),
+                reviewer=reviewer,
             )
             if created:
                 ingested += 1
             else:
                 updated += 1
             seen_review_ids.add(external_review_id)
+
+        if unchanged_review_ids:
+            # Batch-update last_synced_at in chunks of 1000 to stay well under bind limits.
+            for idx in range(0, len(unchanged_review_ids), 1000):
+                chunk = unchanged_review_ids[idx : idx + 1000]
+                await session.execute(
+                    update(Review)
+                    .where(Review.id.in_(chunk))
+                    .values(last_synced_at=observed_at)
+                )
 
         # Reached only when every review above ingested: a raised ingest skips this entirely.
         removed = await self._mark_missing_removed(
