@@ -26,6 +26,10 @@ class JobOutcome(BaseModel):
     result: Literal["succeeded", "retryable_failure", "permanent_failure", "ambiguous", "cancelled"]
     result_reference: str | None = Field(default=None, max_length=500)
     safe_error: str | None = Field(default=None, max_length=500)
+    # A retryable failure that is waiting on an outside system (for example Google showing a
+    # reply it accepted) sets the earliest retry. The queue never retries sooner than its own
+    # exponential backoff.
+    retry_after_seconds: int | None = Field(default=None, ge=1, le=3600)
 
 
 class ScheduleCreate(BaseModel):

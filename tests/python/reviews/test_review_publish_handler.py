@@ -12,7 +12,10 @@ from apps.api.app.execution import handlers as execution_handlers
 from apps.api.app.execution.handler_resolver import resolve_workflow_handler
 from apps.api.app.products.gbp.models import GBPAccount
 from apps.api.app.products.reviews.models import Review
-from apps.api.app.products.reviews.publish_handler import handle_reviews_publish_response
+from apps.api.app.products.reviews.publish_handler import (
+    REVIEW_REPLY_VERIFY_RETRY_SECONDS,
+    handle_reviews_publish_response,
+)
 
 
 class FakeSession:
@@ -133,6 +136,7 @@ def test_successful_write_with_eventual_consistency_is_not_reposted(
 
     assert outcome.result == "retryable_failure"
     assert outcome.safe_error == "VERIFICATION_CONTENT_PENDING"
+    assert outcome.retry_after_seconds == REVIEW_REPLY_VERIFY_RETRY_SECONDS
     assert adapter.update_calls == 1
     assert adapter.get_calls == 1
     assert response.external_response_id is not None
@@ -168,6 +172,7 @@ def test_dispatched_crash_marker_restarts_as_read_only(
 
     assert outcome.result == "retryable_failure"
     assert outcome.safe_error == "VERIFICATION_CONTENT_PENDING"
+    assert outcome.retry_after_seconds == REVIEW_REPLY_VERIFY_RETRY_SECONDS
     assert adapter.update_calls == 0
     assert adapter.get_calls == 1
     assert response.status == "reconciliation_required"
