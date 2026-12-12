@@ -64,6 +64,10 @@ LONG_RUNNING = frozenset({"organization.remove"})
 # quality repair; the budget must outlast that so the worker neither abandons nor
 # re-runs a slow draft. The worker renews the 60s lease by heartbeat throughout.
 WORKFLOW_JOB_TIMEOUT_SECONDS = {"content.compose": 900, "content.draft_revision": 900}
+# Attempts for workflows whose later attempts are read-only waits on a provider. A review
+# reply is written once; every attempt after the write only re-reads Google until it shows the
+# reply, which takes minutes, not seconds.
+WORKFLOW_JOB_MAX_ATTEMPTS = {"reviews.publish_response": 8}
 
 
 class IdempotencyConflict(ValueError):
@@ -197,6 +201,7 @@ class ExecutionService:
         trigger_type: str = "api",
         enqueue_job: bool = True,
         job_timeout_seconds: int | None = None,
+        job_max_attempts: int | None = None,
     ) -> tuple[WorkflowRun, bool]:
         """Create (or idempotently return) a durable workflow run.
 
@@ -246,6 +251,7 @@ class ExecutionService:
                         if job_timeout_seconds is None
                         else {"timeout_seconds": job_timeout_seconds}
                     ),
+                    **({} if job_max_attempts is None else {"max_attempts": job_max_attempts}),
                 )
             )
             await session.flush()
@@ -644,6 +650,7 @@ class ExecutionService:
                 trigger_type="api",
                 enqueue_job=enqueue_job,
                 job_timeout_seconds=WORKFLOW_JOB_TIMEOUT_SECONDS.get(workflow_key),
+                job_max_attempts=WORKFLOW_JOB_MAX_ATTEMPTS.get(workflow_key),
             )
         except IdempotencyConflict as error:
             raise WorkflowIdempotencyConflictError from error
@@ -1057,10 +1064,8 @@ class ExecutionService:
         if outcome.result == "succeeded":
             job.status, job.result_reference = "completed", outcome.result_reference
         elif outcome.result == "retryable_failure" and job.attempt_count < job.max_attempts:
-            job.status, job.available_at = (
-                "retry_scheduled",
-                now + timedelta(seconds=min(3600, 2**job.attempt_count)),
-            )
+            delay = max(min(3600, 2**job.attempt_count), outcome.retry_after_seconds or 0)
+            job.status, job.available_at = ("retry_scheduled", now + timedelta(seconds=delay))
         elif outcome.result == "ambiguous":
             job.status = "dead_lettered"
         else:

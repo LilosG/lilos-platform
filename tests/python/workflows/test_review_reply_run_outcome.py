@@ -2,8 +2,9 @@
 
 Production: 72 `reviews.publish_response` runs ended `failed` with VERIFICATION_CONTENT_PENDING
 because Google had not shown the reply when the three attempts ran out, while 71 of those
-replies were published later. Driven here through the real worker, recovery sweep and handler;
-only the Google adapter is faked.
+replies were published later. Read-only verification attempts are now spaced for Google
+(REVIEW_REPLY_VERIFY_RETRY_SECONDS) across a larger attempt budget. Driven here through the
+real worker, recovery sweep and handler; only the Google adapter is faked.
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ from apps.api.app.database.runtime import create_database_runtime
 from apps.api.app.execution import handlers as handlers_module
 from apps.api.app.execution.models import Job, WorkflowRun
 from apps.api.app.execution.runtime import RuntimeOptions, WorkerBackend
-from apps.api.app.execution.service import ExecutionService
+from apps.api.app.execution.service import WORKFLOW_JOB_MAX_ATTEMPTS, ExecutionService
 from apps.api.app.integrations.models import (
     IntegrationConnection,
     Provider,
@@ -35,9 +36,11 @@ from apps.api.app.organizations.enums import OrganizationStatus, OrganizationTyp
 from apps.api.app.organizations.models import Organization
 from apps.api.app.products.gbp.models import GBPAccount, GBPLocation
 from apps.api.app.products.reviews.models import Review, ReviewResponseRevision, ReviewRevision
+from apps.api.app.products.reviews.publish_handler import REVIEW_REPLY_VERIFY_RETRY_SECONDS
 from apps.worker.recovery import reconcile_worker_state
 
 APPROVED = "Thank you for the thoughtful review."
+ATTEMPTS = WORKFLOW_JOB_MAX_ATTEMPTS["reviews.publish_response"]
 OPTIONS = RuntimeOptions(
     minimum_poll_seconds=0.01,
     maximum_poll_seconds=0.02,
@@ -268,8 +271,8 @@ async def test_a_reply_that_appears_after_the_attempts_ran_out_completes_the_run
         _org, response_id, run_id, connection = await _seed(session)
     google = _google(monkeypatch, connection)
 
-    # Three attempts: Google accepted the reply but does not show it yet.
-    for _ in range(3):
+    # Every attempt: Google accepted the reply but does not show it yet.
+    for _ in range(ATTEMPTS):
         await harness.attempt()
     assert google.updates == 1
     assert await harness.state(run_id, response_id) == (
@@ -305,10 +308,10 @@ async def test_a_reply_that_never_appears_leaves_the_run_failed_and_is_not_asked
         _org, response_id, run_id, connection = await _seed(session)
     google = _google(monkeypatch, connection)
 
-    for _ in range(3):
+    for _ in range(ATTEMPTS):
         await harness.attempt()
     assert (await harness.sweep())["requeued"] == 1
-    for _ in range(3):
+    for _ in range(ATTEMPTS):
         await harness.attempt()
     second = await harness.sweep()
 
@@ -334,9 +337,9 @@ async def test_a_failed_run_is_completed_once_a_later_pass_confirms_the_reply(
         _org, response_id, run_id, connection = await _seed(session)
         _org2, other_response_id, other_run_id, _c2 = await _seed(session)
     _google(monkeypatch, connection)
-    # Two runs, three attempts each, then the one automatic re-verification, then failure.
+    # Two runs, all attempts each, then the one automatic re-verification, then failure.
     for _round in range(2):
-        for _attempt in range(6):
+        for _attempt in range(2 * ATTEMPTS):
             await harness.attempt()
         await harness.sweep()
     assert (await harness.state(run_id, response_id))[0] == "failed"
@@ -367,3 +370,31 @@ async def test_a_failed_run_is_completed_once_a_later_pass_confirms_the_reply(
         run = await session.get(WorkflowRun, run_id)
     assert len(completed) == 1
     assert run is not None and run.output_reference == f"response:{response_id}"
+
+
+@pytest.mark.integration
+@pytest.mark.anyio
+async def test_verification_waits_for_google_instead_of_retrying_within_seconds(
+    harness: Harness,
+    workflows_session_factory: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async with workflows_session_factory.begin() as session:
+        _org, response_id, run_id, connection = await _seed(session)
+    google = _google(monkeypatch, connection)
+
+    await harness.attempt()
+    async with workflows_session_factory() as session:
+        job = await session.scalar(select(Job).where(Job.workflow_run_id == run_id))
+        assert job is not None
+        assert job.max_attempts == ATTEMPTS
+        assert job.status == "retry_scheduled"
+        wait = (job.available_at - datetime.now(UTC)).total_seconds()
+    assert REVIEW_REPLY_VERIFY_RETRY_SECONDS - 5 <= wait <= REVIEW_REPLY_VERIFY_RETRY_SECONDS
+    assert google.updates == 1
+
+    # Google shows the reply a minute later; the next attempt confirms it without rewriting.
+    google.visible = True
+    await harness.attempt()
+    assert await harness.state(run_id, response_id) == ("completed", None, "published", None)
+    assert google.updates == 1

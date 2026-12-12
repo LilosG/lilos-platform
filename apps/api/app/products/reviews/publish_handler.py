@@ -47,6 +47,10 @@ VERIFY_ONLY_SAFE_ERRORS = frozenset(
         "GOOGLE_REVIEW_REPLY_STATE_UNRESOLVED",
     }
 )
+# Google accepts updateReply at once but usually shows the reply on a re-read only after a
+# minute or more. Read-only verification attempts are spaced at least this far apart, so the
+# job's attempts cover several minutes instead of running out within seconds.
+REVIEW_REPLY_VERIFY_RETRY_SECONDS = 45
 LEGACY_VERIFICATION_SAFE_ERRORS = frozenset(
     {"VERIFICATION_REREAD_FAILED", "VERIFICATION_CONTENT_MISMATCH"}
 )
@@ -424,7 +428,11 @@ async def handle_reviews_publish_response(
                 "error": str(exc)[:200],
             },
         )
-        return JobOutcome(result="retryable_failure", safe_error="VERIFICATION_REREAD_FAILED")
+        return JobOutcome(
+            result="retryable_failure",
+            safe_error="VERIFICATION_REREAD_FAILED",
+            retry_after_seconds=REVIEW_REPLY_VERIFY_RETRY_SECONDS,
+        )
 
     observation = _provider_observation(re_read, review_name=review_name)
     if observation is None or not observation.comment.strip():
@@ -436,7 +444,11 @@ async def handle_reviews_publish_response(
         if review is not None:
             review.status = "publishing"
         await session.commit()
-        return JobOutcome(result="retryable_failure", safe_error="VERIFICATION_CONTENT_PENDING")
+        return JobOutcome(
+            result="retryable_failure",
+            safe_error="VERIFICATION_CONTENT_PENDING",
+            retry_after_seconds=REVIEW_REPLY_VERIFY_RETRY_SECONDS,
+        )
 
     if observation.comment.strip() != approved_comment:
         response = await _response_for_update(session, organization_id, response_id)
@@ -484,4 +496,8 @@ async def handle_reviews_publish_response(
 
     retry_code = safe_error or "GOOGLE_REVIEW_REPLY_STATE_UNRESOLVED"
     await session.commit()
-    return JobOutcome(result="retryable_failure", safe_error=retry_code)
+    return JobOutcome(
+        result="retryable_failure",
+        safe_error=retry_code,
+        retry_after_seconds=REVIEW_REPLY_VERIFY_RETRY_SECONDS,
+    )

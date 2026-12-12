@@ -35,7 +35,7 @@ from apps.api.app.execution.models import (
     WorkflowRun,
     WorkflowVersion,
 )
-from apps.api.app.execution.service import ExecutionService
+from apps.api.app.execution.service import WORKFLOW_JOB_MAX_ATTEMPTS, ExecutionService
 from apps.api.app.organizations.enums import OrganizationStatus
 from apps.api.app.organizations.models import Organization
 from apps.api.app.products.content.models import ContentPublication
@@ -851,7 +851,7 @@ async def requeue_recoverable_failures(
             continue
 
         is_agent = definition.key.startswith("agent.")
-        max_attempts = 5 if is_agent else 3
+        max_attempts = 5 if is_agent else WORKFLOW_JOB_MAX_ATTEMPTS.get(definition.key, 3)
         timeout_seconds = max(version.timeout_seconds, 900) if is_agent else version.timeout_seconds
         session.add(
             Job(
